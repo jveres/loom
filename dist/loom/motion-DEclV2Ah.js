@@ -2,8 +2,8 @@ import { t as e } from "./lifetime-IDYcZLpq.js";
 import { n as t } from "./tracking-HwerCAqq.js";
 import { t as n } from "./lifetime-DdRKdS6U.js";
 import { t as r } from "./jsx-props-BmFOdt8N.js";
-import { D as i, T as a, s as o } from "./loom-C8fvwr1e.js";
-import { n as s, r as c, t as l } from "./scroll-extent-C1X4_uYR.js";
+import { D as i, T as a, s as o } from "./loom-BgjgvIHv.js";
+import { n as s, r as c, t as l } from "./scroll-extent-Dh-xcBpY.js";
 import { a as u } from "./ownership-base-BPvhwEHR.js";
 // src/dom/css-completion.ts
 var d = (e, t) => {

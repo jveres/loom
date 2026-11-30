@@ -1,6 +1,6 @@
-import { S as e, r as t } from "./loom-C8fvwr1e.js";
+import { S as e, r as t } from "./loom-BgjgvIHv.js";
 import { n, t as r } from "./document-observer-YrBN2ty2.js";
-import { n as i, r as a, t as o } from "./scroll-extent-C1X4_uYR.js";
+import { n as i, r as a, t as o } from "./scroll-extent-Dh-xcBpY.js";
 import { t as s } from "./lifetime-IDYcZLpq.js";
 import { t as c } from "./lifetime-DdRKdS6U.js";
 import { n as l } from "./tracking-HwerCAqq.js";
@@ -82,23 +82,23 @@ function O(e, t, n, r) {
 	let a = i.get(n);
 	return a === void 0 && (a = r(), i.set(n, a)), a;
 }
-var k = /* @__PURE__ */ new WeakMap(), ee = /* @__PURE__ */ new WeakMap();
-function te(e, n) {
+var k = /* @__PURE__ */ new WeakMap(), A = /* @__PURE__ */ new WeakMap();
+function ee(e, n) {
 	return O(k, e, n, () => {
 		let r = E(e, "class");
 		return t(() => (r(), e.classList.contains(n)));
 	});
 }
-function A(e, n) {
-	return O(ee, e, n, () => {
+function j(e, n) {
+	return O(A, e, n, () => {
 		let r = E(e, "style");
 		return t(() => (r(), e.style.getPropertyValue(n)));
 	});
 }
 // src/dom/hovered.ts
-var j = /* @__PURE__ */ new WeakMap(), M = /* @__PURE__ */ new WeakMap();
-function N(t) {
-	let n = j.get(t);
+var M = /* @__PURE__ */ new WeakMap(), N = /* @__PURE__ */ new WeakMap();
+function P(t) {
+	let n = M.get(t);
 	if (n) return n;
 	let r = e((e) => {
 		let n = (t) => {
@@ -108,10 +108,10 @@ function N(t) {
 			t.removeEventListener("pointerenter", n), t.removeEventListener("pointerleave", r), t.removeEventListener("pointercancel", r), e(!1);
 		};
 	}, !1);
-	return j.set(t, r), r;
+	return M.set(t, r), r;
 }
-function P(t) {
-	let n = M.get(t);
+function F(t) {
+	let n = N.get(t);
 	if (n) return n;
 	let r = e((e) => {
 		let n = () => {
@@ -125,22 +125,27 @@ function P(t) {
 			t.removeEventListener("focusin", r), t.removeEventListener("focusout", i), e(!1);
 		};
 	}, !1);
-	return M.set(t, r), r;
+	return N.set(t, r), r;
 }
 // src/dom/observer-pool.ts
-function F(e, t, n) {
+function I(e, t, n) {
 	let r = /* @__PURE__ */ new Map(), i = !1, a = !1, o = () => {
 		a || r.size !== 0 || (a = !0, s.disconnect(), n());
 	}, s = e((e) => {
-		for (let t of e) {
-			let e = r.get(t.target);
-			if (e) for (let n of [...e]) e.has(n) && l(() => n(t));
-		}
+		l(() => {
+			for (let t of e) {
+				let e = r.get(t.target);
+				if (typeof e == "function") e(t);
+				else if (e) for (let n of [...e]) e.has(n) && n(t);
+			}
+		});
 	});
 	return { add(e, n) {
-		let a = r.get(e);
-		if (!a) {
-			a = /* @__PURE__ */ new Set();
+		let a = n, c = r.get(e);
+		if (c) {
+			let t = typeof c == "function" ? /* @__PURE__ */ new Set([c]) : c;
+			t.has(a) && (a = (e) => n(e)), t.add(a), t !== c && r.set(e, t);
+		} else {
 			try {
 				t(s, e);
 			} catch (e) {
@@ -148,80 +153,62 @@ function F(e, t, n) {
 			}
 			r.set(e, a);
 		}
-		let c = (e) => n(e), l = a;
-		l.add(c);
-		let u = !0;
+		let l = !0;
 		return () => {
-			u && (u = !1, l.delete(c), l.size === 0 && (r.delete(e), s.unobserve(e), r.size === 0 && !i && (i = !0, queueMicrotask(() => {
+			if (!l) return;
+			l = !1;
+			let t = r.get(e);
+			t !== a && (!(t instanceof Set) || (t.delete(a), t.size !== 0)) || (r.delete(e), s.unobserve(e), r.size === 0 && !i && (i = !0, queueMicrotask(() => {
 				i = !1, o();
-			}))));
+			})));
 		};
 	} };
 }
 // src/dom/observe-intersection.ts
-var I = /* @__PURE__ */ new WeakMap(), L = /* @__PURE__ */ new WeakMap();
-function R(e = "0px") {
-	let t = e.trim().split(/\s+/).filter(Boolean).map((e) => /^[+-]?0(?:\.0+)?(?:[a-z%]+)?$/i.test(e) ? "0px" : e), [n = "0px", r = n, i = n, a = r] = t.length === 3 ? [
-		t[0],
-		t[1],
-		t[2],
-		t[1]
-	] : t.length === 2 ? [
-		t[0],
-		t[1],
-		t[0],
-		t[1]
-	] : t;
-	return `${n} ${r} ${i} ${a}`;
+var L = /* @__PURE__ */ new WeakMap(), R = /* @__PURE__ */ new Map(), z = /^[+-]?0(?:\.0+)?(?:[a-z%]+)?$/i;
+function B(e = "0px") {
+	let t = R.get(e);
+	if (t !== void 0) return t;
+	let [n = "0px", r = n, i = n, a = r] = e.trim().split(/\s+/).filter(Boolean).map((e) => z.test(e) ? "0px" : e), o = `${n} ${r} ${i} ${a}`;
+	return R.size > 127 && R.clear(), R.set(e, o), o;
 }
-function z(e) {
-	let t = e?.threshold, n = (typeof t == "number" ? [t] : t ? [...t] : [0]).sort((e, t) => e - t);
-	n.length === 0 && n.push(0);
-	let r = n.filter((e, t) => e !== n[t - 1]);
+function V(e) {
+	let t = B(e?.rootMargin), n = e?.threshold;
+	if (n === void 0 || typeof n == "number") return {
+		rootMargin: t,
+		threshold: n ?? 0
+	};
+	let r = [...n].sort((e, t) => e - t).filter((e, t, n) => e !== n[t - 1]);
 	return {
-		rootMargin: R(e?.rootMargin),
-		threshold: r.length === 1 ? r[0] ?? 0 : r
+		rootMargin: t,
+		threshold: r.length <= 1 ? r[0] ?? 0 : r
 	};
 }
-function B(e) {
-	let t = e.threshold;
-	return `${e.rootMargin}|${Array.isArray(t) ? t.join(",") : t}`;
-}
-function V(e, t) {
-	if (e === null) {
-		let e = I.get(t);
-		return e || (e = /* @__PURE__ */ new Map(), I.set(t, e)), e;
-	}
-	let n = L.get(e);
-	return n || (n = /* @__PURE__ */ new Map(), L.set(e, n)), n;
-}
-function H(e, t, n, r, i, a, o) {
-	let s = i.get(a);
-	if (!s) {
-		let e = r.IntersectionObserver;
-		s = F((t) => new e(t, {
-			root: n,
-			rootMargin: o.rootMargin,
-			threshold: o.threshold
-		}), (e, t) => e.observe(t), () => {
-			i.delete(a), i.size === 0 && (n === null ? I.delete(r) : L.delete(n));
-		}), i.set(a, s);
-	}
-	return s.add(e, t);
-}
-function U(e, t, n) {
+function H(e, t, n) {
 	let r = c(e, n?.signal);
 	if (!r.active) return r.stop;
-	let i = n?.root ?? null, a = e.ownerDocument.defaultView ?? globalThis, o = z(n), l = V(i, a);
+	let i = n?.root ?? null, a = e.ownerDocument.defaultView ?? globalThis, o = i ?? a, { rootMargin: l, threshold: u } = V(n), d = `${l}|${Array.isArray(u) ? u.join() : u}`, f = L.get(o);
+	f || (f = /* @__PURE__ */ new Map(), L.set(o, f));
+	let p = f.get(d);
+	if (!p) {
+		let e = a.IntersectionObserver, t = f;
+		p = I((t) => new e(t, {
+			root: i,
+			rootMargin: l,
+			threshold: u
+		}), (e, t) => e.observe(t), () => {
+			t.delete(d), t.size === 0 && L.delete(o);
+		}), f.set(d, p);
+	}
 	try {
-		r.add(H(e, t, i, a, l, B(o), o));
+		r.add(p.add(e, t));
 	} catch (e) {
 		s(r, e);
 	}
 	return r.stop;
 }
 // src/dom/observe-mutation.ts
-function W(e, t, n) {
+function U(e, t, n) {
 	let i = r(e)?.defaultView ?? globalThis, a = !0, o = new i.MutationObserver((e) => {
 		a && l(() => t(e));
 	});
@@ -229,64 +216,64 @@ function W(e, t, n) {
 		a = !1, o.disconnect();
 	};
 }
-function G(e, t, n) {
+function W(e, t, n) {
 	let r = c(e, n.signal);
 	if (r.active) try {
-		r.add(W(e, t, n));
+		r.add(U(e, t, n));
 	} catch (e) {
 		s(r, e);
 	}
 	return r.stop;
 }
 // src/dom/observe-size.ts
-var K = /* @__PURE__ */ new WeakMap();
-function q(e, t, n) {
-	let r = e.ownerDocument.defaultView ?? globalThis, i = n?.box ?? "content-box", a = K.get(r);
-	a || (a = /* @__PURE__ */ new Map(), K.set(r, a));
+var G = /* @__PURE__ */ new WeakMap();
+function K(e, t, n) {
+	let r = e.ownerDocument.defaultView ?? globalThis, i = n?.box ?? "content-box", a = G.get(r);
+	a || (a = /* @__PURE__ */ new Map(), G.set(r, a));
 	let o = a.get(i);
 	if (!o) {
 		let e = r.ResizeObserver;
-		o = F((t) => new e(t), (e, t) => e.observe(t, { box: i }), () => {
-			a.delete(i), a.size === 0 && K.delete(r);
+		o = I((t) => new e(t), (e, t) => e.observe(t, { box: i }), () => {
+			a.delete(i), a.size === 0 && G.delete(r);
 		}), a.set(i, o);
 	}
 	return o.add(e, t);
 }
-function J(e, t, n) {
+function q(e, t, n) {
 	let r = c(e, n?.signal);
 	if (r.active) try {
-		r.add(q(e, t, n));
+		r.add(K(e, t, n));
 	} catch (e) {
 		s(r, e);
 	}
 	return r.stop;
 }
 // src/dom/pointer-kind.ts
-var Y = /* @__PURE__ */ new WeakMap(), X = /* @__PURE__ */ new Set([
+var J = /* @__PURE__ */ new WeakMap(), Y = /* @__PURE__ */ new Set([
 	"mouse",
 	"pen",
 	"touch"
-]), Z = {
+]), X = {
 	capture: !0,
 	passive: !0
 };
-function ne(t = document) {
-	let n = Y.get(t);
+function Z(t = document) {
+	let n = J.get(t);
 	if (n) return n;
 	let r = e((e) => {
 		let n = (t) => {
 			let n = t.pointerType;
-			X.has(n) && e(n);
+			Y.has(n) && e(n);
 		};
-		return t.addEventListener("pointerover", n, Z), t.addEventListener("pointerdown", n, Z), () => {
-			t.removeEventListener("pointerover", n, Z), t.removeEventListener("pointerdown", n, Z);
+		return t.addEventListener("pointerover", n, X), t.addEventListener("pointerdown", n, X), () => {
+			t.removeEventListener("pointerover", n, X), t.removeEventListener("pointerdown", n, X);
 		};
 	}, "");
-	return Y.set(t, r), r;
+	return J.set(t, r), r;
 }
 // src/dom/pressed.ts
 var Q = /* @__PURE__ */ new WeakMap();
-function re(t) {
+function te(t) {
 	let n = Q.get(t);
 	if (n) return n;
 	let r = e((e) => {
@@ -302,7 +289,7 @@ var $ = {
 	start: !1,
 	end: !1
 };
-function ie(t, n = {}) {
+function ne(t, n = {}) {
 	let r = n.axis === "x", a = n.epsilon ?? 4;
 	return e((e) => {
 		let n = $, s = () => {
@@ -312,4 +299,4 @@ function ie(t, n = {}) {
 		return s(), c;
 	}, $);
 }
-export { E as attrRead, te as classRead, h as connected, P as focusWithin, N as hovered, a as mediaRead, U as observeIntersection, G as observeMutation, J as observeSize, ne as pointerKind, re as pressed, ie as scrollEdges, A as styleRead };
+export { E as attrRead, ee as classRead, h as connected, F as focusWithin, P as hovered, a as mediaRead, H as observeIntersection, W as observeMutation, q as observeSize, Z as pointerKind, te as pressed, ne as scrollEdges, j as styleRead };

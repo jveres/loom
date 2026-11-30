@@ -23,7 +23,8 @@ export function observerPool<
   observe: (observer: Observer, el: Element) => void,
   onEmpty: () => void,
 ): ObserverPool<Entry> {
-  const watched = new Map<Element, Set<(entry: Entry) => void>>();
+  type Callback = (entry: Entry) => void;
+  const watched = new Map<Element, Callback | Set<Callback>>();
   let evicting = false;
   let dead = false;
   const evict = (): void => {
@@ -33,43 +34,44 @@ export function observerPool<
     onEmpty();
   };
   const observer = create((entries) => {
-    for (const entry of entries) {
-      const callbacks = watched.get(entry.target);
-      if (!callbacks) continue;
-      // Snapshot: a callback may stop itself or a sibling; a stopped one must not run.
-      for (const fn of [...callbacks])
-        if (callbacks.has(fn)) untrack(() => fn(entry));
-    }
+    untrack(() => {
+      for (const entry of entries) {
+        const reg = watched.get(entry.target);
+        if (typeof reg === "function") reg(entry);
+        else if (reg) for (const fn of [...reg]) if (reg.has(fn)) fn(entry);
+      }
+    });
   });
   return {
     add(el, callback) {
-      let callbacks = watched.get(el);
-      if (!callbacks) {
-        callbacks = new Set();
+      let token: Callback = callback;
+      const prev = watched.get(el);
+      if (!prev) {
         try {
           observe(observer, el);
         } catch (error) {
-          // A pool that failed its first registration holds nothing; release it.
           evict();
           throw error;
         }
-        watched.set(el, callbacks);
+        watched.set(el, token);
+      } else {
+        const set = typeof prev === "function" ? new Set([prev]) : prev;
+        if (set.has(token)) token = (entry) => callback(entry);
+        set.add(token);
+        if (set !== prev) watched.set(el, set);
       }
-      // A wrapper gives duplicate registrations independent teardown.
-      const deliver = (entry: Entry): void => callback(entry);
-      const registered = callbacks;
-      registered.add(deliver);
       let active = true;
       return () => {
         if (!active) return;
         active = false;
-        registered.delete(deliver);
-        if (registered.size !== 0) return;
+        const cur = watched.get(el);
+        if (cur !== token) {
+          if (!(cur instanceof Set)) return;
+          cur.delete(token);
+          if (cur.size !== 0) return;
+        }
         watched.delete(el);
         observer.unobserve(el);
-        // Defer disconnect/eviction to the microtask checkpoint so synchronous
-        // stop -> re-observe churn (such as reactive effect re-runs) reuses the
-        // live platform observer without leaking it once idle.
         if (watched.size === 0 && !evicting) {
           evicting = true;
           queueMicrotask(() => {

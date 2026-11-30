@@ -369,6 +369,39 @@ describe("observeIntersection", () => {
     await Promise.resolve();
     expect(instances[1]?.disconnected).toBe(true);
   });
+
+  it("handles duplicate identical callbacks and sibling teardown cleanly under single-callback pooling", async () => {
+    stubIO();
+    const root = h("div");
+    const a = h("div");
+    let hits = 0;
+    const cb = () => {
+      hits += 1;
+    };
+    const stop1 = observeIntersection(a, cb, { root, rootMargin: "10px 0px" });
+    const stop2 = observeIntersection(a, cb, {
+      root,
+      rootMargin: "10px 0 10px 0px",
+    });
+    expect(instances.length).toBe(1);
+    const inst = instances[0];
+    inst?.cb(
+      [{ target: a } as unknown as IntersectionObserverEntry],
+      inst as unknown as IntersectionObserver,
+    );
+    expect(hits).toBe(2);
+    stop1();
+    expect(inst?.observed).toEqual([a]);
+    inst?.cb(
+      [{ target: a } as unknown as IntersectionObserverEntry],
+      inst as unknown as IntersectionObserver,
+    );
+    expect(hits).toBe(3);
+    stop2();
+    expect(inst?.observed).toEqual([]);
+    await Promise.resolve();
+    expect(inst?.disconnected).toBe(true);
+  });
 });
 describe("pause/resume (subtree)", () => {
   it("suspends bindings, delivers one catch-up on resume, nests", () => {

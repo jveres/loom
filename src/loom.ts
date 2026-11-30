@@ -920,7 +920,13 @@ export function watch<T>(
     if (value === previous) return;
     const prior = previous;
     previous = value;
-    untrack(() => onChange(value, prior));
+    const prevSub = activeSub;
+    activeSub = undefined;
+    try {
+      onChange(value, prior);
+    } finally {
+      restoreActiveSub(prevSub);
+    }
   }, options);
 }
 

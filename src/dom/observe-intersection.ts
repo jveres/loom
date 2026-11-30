@@ -21,102 +21,44 @@ export interface ObserveIntersectionOptions {
 
 type Pool = ObserverPool<IntersectionObserverEntry>;
 
-const viewportPools = new WeakMap<object, Map<string, Pool>>();
-const rootedPools = new WeakMap<Element | Document, Map<string, Pool>>();
+const poolsByHost = new WeakMap<object, Map<string, Pool>>();
 
 interface NormalizedOptions {
   readonly rootMargin: string;
   readonly threshold: number | number[];
 }
 
+const marginCache = new Map<string, string>();
+const ZERO_PART = /^[+-]?0(?:\.0+)?(?:[a-z%]+)?$/i;
+
 function normalizeMargin(value = "0px"): string {
-  const parts = value
+  const hit = marginCache.get(value);
+  if (hit !== undefined) return hit;
+  const [top = "0px", right = top, bottom = top, left = right] = value
     .trim()
     .split(/\s+/)
     .filter(Boolean)
-    .map((part) =>
-      /^[+-]?0(?:\.0+)?(?:[a-z%]+)?$/i.test(part) ? "0px" : part,
-    );
-  const [top = "0px", right = top, bottom = top, left = right] =
-    parts.length === 3
-      ? [parts[0], parts[1], parts[2], parts[1]]
-      : parts.length === 2
-        ? [parts[0], parts[1], parts[0], parts[1]]
-        : parts;
-  return `${top} ${right} ${bottom} ${left}`;
+    .map((part) => (ZERO_PART.test(part) ? "0px" : part));
+  const normalized = `${top} ${right} ${bottom} ${left}`;
+  if (marginCache.size > 127) marginCache.clear();
+  marginCache.set(value, normalized);
+  return normalized;
 }
 
 function normalizeOptions(
   options?: ObserveIntersectionOptions,
 ): NormalizedOptions {
+  const rootMargin = normalizeMargin(options?.rootMargin);
   const raw = options?.threshold;
-  const values = (typeof raw === "number" ? [raw] : raw ? [...raw] : [0]).sort(
-    (a, b) => a - b,
-  );
-  if (values.length === 0) values.push(0);
-  const unique = values.filter((value, index) => value !== values[index - 1]);
+  if (raw === undefined || typeof raw === "number")
+    return { rootMargin, threshold: raw ?? 0 };
+  const unique = [...raw]
+    .sort((a, b) => a - b)
+    .filter((value, index, list) => value !== list[index - 1]);
   return {
-    rootMargin: normalizeMargin(options?.rootMargin),
-    threshold: unique.length === 1 ? (unique[0] ?? 0) : unique,
+    rootMargin,
+    threshold: unique.length <= 1 ? (unique[0] ?? 0) : unique,
   };
-}
-
-function poolKey(options: NormalizedOptions): string {
-  const threshold = options.threshold;
-  return `${options.rootMargin}|${Array.isArray(threshold) ? threshold.join(",") : threshold}`;
-}
-
-function poolsFor(
-  root: Element | Document | null,
-  realm: object,
-): Map<string, Pool> {
-  if (root === null) {
-    let pools = viewportPools.get(realm);
-    if (!pools) {
-      pools = new Map();
-      viewportPools.set(realm, pools);
-    }
-    return pools;
-  }
-  let pools = rootedPools.get(root);
-  if (!pools) {
-    pools = new Map();
-    rootedPools.set(root, pools);
-  }
-  return pools;
-}
-
-function pooled(
-  el: Element,
-  cb: IntersectionCallback,
-  root: Element | Document | null,
-  realm: object,
-  pools: Map<string, Pool>,
-  key: string,
-  options: NormalizedOptions,
-): Stop {
-  let pool = pools.get(key);
-  if (!pool) {
-    const IO = (realm as typeof globalThis).IntersectionObserver;
-    pool = observerPool(
-      (dispatch) =>
-        new IO(dispatch, {
-          root,
-          rootMargin: options.rootMargin,
-          threshold: options.threshold,
-        }),
-      (observer, target) => observer.observe(target),
-      () => {
-        pools.delete(key);
-        if (pools.size === 0) {
-          if (root === null) viewportPools.delete(realm);
-          else rootedPools.delete(root);
-        }
-      },
-    );
-    pools.set(key, pool);
-  }
-  return pool.add(el, cb);
 }
 
 export function observeIntersection(
@@ -128,12 +70,30 @@ export function observeIntersection(
   if (!life.active) return life.stop;
   const root = options?.root ?? null;
   const realm = el.ownerDocument.defaultView ?? globalThis;
-  const normalized = normalizeOptions(options);
-  const pools = poolsFor(root, realm);
-  try {
-    life.add(
-      pooled(el, cb, root, realm, pools, poolKey(normalized), normalized),
+  const host = root ?? realm;
+  const { rootMargin, threshold } = normalizeOptions(options);
+  const key = `${rootMargin}|${Array.isArray(threshold) ? threshold.join() : threshold}`;
+  let pools = poolsByHost.get(host);
+  if (!pools) {
+    pools = new Map();
+    poolsByHost.set(host, pools);
+  }
+  let pool = pools.get(key);
+  if (!pool) {
+    const IO = (realm as typeof globalThis).IntersectionObserver;
+    const ownerPools = pools;
+    pool = observerPool(
+      (dispatch) => new IO(dispatch, { root, rootMargin, threshold }),
+      (observer, target) => observer.observe(target),
+      () => {
+        ownerPools.delete(key);
+        if (ownerPools.size === 0) poolsByHost.delete(host);
+      },
     );
+    pools.set(key, pool);
+  }
+  try {
+    life.add(pool.add(el, cb));
   } catch (error) {
     failSetup(life, error);
   }

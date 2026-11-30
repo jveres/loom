@@ -514,7 +514,14 @@ function ze(e, t, n) {
 		}
 		if (n === i) return;
 		let a = i;
-		i = n, V(() => t(n, a));
+		i = n;
+		let o = C;
+		C = void 0;
+		try {
+			t(n, a);
+		} finally {
+			K(o);
+		}
 	}, n);
 }
 function Be(e, t) {
