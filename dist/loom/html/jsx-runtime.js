@@ -1,24 +1,41 @@
-import { r as e } from "../jsx-props-BmFOdt8N.js";
-import { a as t, i as n, s as r } from "../html-ZPCYPlg6.js";
+import { r as e } from "../jsx-props-Dxnx_0EG.js";
+import { a as t, i as n, s as r } from "../html-ovwEQpsy.js";
 // src/html/jsx-runtime.ts
-var i = /^[A-Za-z][A-Za-z0-9:._-]*$/, a = new Set("area base br col embed hr img input link meta param source track wbr".split(" "));
-function o(e, t, n) {
-	return u(e, t, !1);
+var i = /^[A-Za-z][A-Za-z0-9:._-]*$/, a = /* @__PURE__ */ new Set("area base br col embed hr img input link meta param source track wbr".split(" ")), o = /* @__PURE__ */ new Map();
+function s(e) {
+	let t = o.get(e);
+	if (t === void 0 && (t = i.test(e) ? {
+		open: `<${e}`,
+		close: a.has(e) ? null : `</${e}>`
+	} : null, o.size < 512 && o.set(e, t)), t === null) throw Error(`Invalid HTML tag name "${e}".`);
+	return t;
 }
-var s = o;
-function c(e) {
+function c(e, t, n) {
+	return f(e, t, !1);
+}
+var l = c;
+function u(e) {
 	return e?.children ?? [];
 }
-function l(e, t, n, r, i, a) {
-	return u(e, t, !0);
+function d(e, t, n, r, i, a) {
+	return f(e, t, !0);
 }
-function u(r, i, a) {
-	return typeof r == "function" ? t(n(r(e(i)))) : d(r, i, a);
+function f(r, i, a) {
+	return typeof r == "function" ? t(n(r(e(i)))) : p(r, i, a);
 }
-function d(e, o, s) {
-	if (!i.test(e)) throw Error(`Invalid HTML tag name "${e}".`);
-	let c = `<${e}`, l;
-	if (o) for (let t in o) Object.hasOwn(o, t) && (t === "children" ? l = o[t] : c += r(e, t, o[t], s));
-	return c += ">", a.has(e) || (l !== void 0 && (c += n(l)), c += `</${e}>`), t(c);
+function p(e, i, a) {
+	let o = s(e), c = o.open, l;
+	if (i) for (let t in i) {
+		if (!Object.hasOwn(i, t)) continue;
+		if (t === "children") {
+			l = i[t];
+			continue;
+		}
+		let n = r(e, t, i[t], a);
+		n && (c += n);
+	}
+	c += ">";
+	let u = o.close;
+	return u !== null && (l !== void 0 && (c += n(l)), c += u), t(c);
 }
-export { c as Fragment, o as jsx, l as jsxDEV, s as jsxs };
+export { u as Fragment, c as jsx, d as jsxDEV, l as jsxs };

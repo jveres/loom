@@ -13,6 +13,14 @@ function isolated(run: () => void): void {
   }
 }
 
+function setsOverlap(a: ReadonlySet<string>, b: ReadonlySet<string>): boolean {
+  const [smaller, larger] = a.size <= b.size ? [a, b] : [b, a];
+  for (const item of smaller) {
+    if (larger.has(item)) return true;
+  }
+  return false;
+}
+
 export class NotificationBus {
   readonly mode = state<"broadcast" | "manual">("manual");
   private channel: BroadcastChannel | undefined;
@@ -100,7 +108,7 @@ export class NotificationBus {
       for (const listener of [...this.listeners]) {
         if (
           this.listeners.has(listener) &&
-          (all || [...listener.stores].some((name) => changed.has(name)))
+          (all || setsOverlap(listener.stores, changed))
         )
           isolated(listener.notify);
       }

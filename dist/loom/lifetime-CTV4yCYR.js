@@ -1,5 +1,5 @@
-import { n as e } from "./lifetime-IDYcZLpq.js";
-import { r as t } from "./ownership-base-BPvhwEHR.js";
+import { n as e } from "./lifetime-LiL4J6ZT.js";
+import { r as t } from "./ownership-base-BWe2lfB1.js";
 // src/dom/lifetime.ts
 function n(n, r) {
 	let i = e(r);

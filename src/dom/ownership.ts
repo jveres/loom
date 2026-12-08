@@ -10,11 +10,14 @@ import {
   resumeOwnedResources,
 } from "./ownership-base.js";
 
+const HasRelease = 4096;
+
 installOwnedResourceDriver({
   onStop: (resource, release) => {
     const node = resource as EffectNode;
     if (!node.flags) release();
     else {
+      node.flags |= HasRelease;
       const previous = node.releaseOwnership;
       node.releaseOwnership = previous
         ? () => {

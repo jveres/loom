@@ -22,7 +22,6 @@ import { type Read, sharedSource } from "../loom.js";
 export type PointerKind = "mouse" | "pen" | "touch" | "";
 
 const kinds = new WeakMap<Document, Read<PointerKind>>();
-const known = new Set<string>(["mouse", "pen", "touch"]);
 const listenerOptions = { capture: true, passive: true } as const;
 
 export function pointerKind(doc: Document = document): Read<PointerKind> {
@@ -31,7 +30,7 @@ export function pointerKind(doc: Document = document): Read<PointerKind> {
   const signal = sharedSource<PointerKind>((set) => {
     const seen = (event: Event): void => {
       const type = (event as PointerEvent).pointerType;
-      if (known.has(type)) set(type as PointerKind);
+      if (type === "mouse" || type === "pen" || type === "touch") set(type);
     };
     doc.addEventListener("pointerover", seen, listenerOptions);
     doc.addEventListener("pointerdown", seen, listenerOptions);

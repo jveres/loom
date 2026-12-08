@@ -8,6 +8,7 @@
 // "document version") is `read("")`/`invalidate("")`.
 //
 // Paths with no cell cost nothing to invalidate (no reader, no work).
+import { isTracking } from "./core/tracking.js";
 import {
   batch,
   hasStateSubscribers,
@@ -44,64 +45,144 @@ export function revisions(options: RevisionsOptions = {}): Revisions {
   const baseOptions: NodeOptions | undefined = options.internal
     ? { internal: true }
     : undefined;
-  const cells = new Map<string, State<number>>();
+  const cells = new Map<string, State<number> | number>();
+  let stateCount = 0;
+
+  const makeState = (path: string, initial: number): State<number> => {
+    const created = state(
+      initial,
+      labelPrefix !== undefined
+        ? {
+            label: `${labelPrefix}.${path || "root"}`,
+            ...(baseOptions ?? {}),
+          }
+        : baseOptions,
+    );
+    stateCount++;
+    return created;
+  };
+
   return {
     get size() {
       return cells.size;
     },
     prune(match) {
-      return untrack(() => {
-        const test =
-          typeof match === "string"
-            ? (path: string): boolean => path.includes(match)
-            : match;
+      const total = cells.size;
+      if (total === 0) return 0;
+      if (match === undefined) {
+        if (stateCount === 0) {
+          cells.clear();
+          return total;
+        }
         let dropped = 0;
-        for (const [path, found] of cells) {
-          if (
-            (test === undefined || test(path)) &&
-            !hasStateSubscribers(found)
-          ) {
+        cells.forEach((found, path) => {
+          if (typeof found === "number") {
             cells.delete(path);
             dropped++;
+          } else if (!hasStateSubscribers(found)) {
+            cells.delete(path);
+            stateCount--;
+            dropped++;
           }
-        }
+        });
+        return dropped;
+      }
+      if (typeof match === "string") {
+        let dropped = 0;
+        cells.forEach((found, path) => {
+          if (!path.includes(match)) return;
+          if (typeof found === "number") {
+            cells.delete(path);
+            dropped++;
+          } else if (!hasStateSubscribers(found)) {
+            cells.delete(path);
+            stateCount--;
+            dropped++;
+          }
+        });
+        return dropped;
+      }
+      return untrack(() => {
+        let dropped = 0;
+        cells.forEach((found, path) => {
+          if (!match(path)) return;
+          if (typeof found === "number") {
+            cells.delete(path);
+            dropped++;
+          } else if (!hasStateSubscribers(found)) {
+            cells.delete(path);
+            stateCount--;
+            dropped++;
+          }
+        });
         return dropped;
       });
     },
     read(path) {
-      let found = cells.get(path);
-      if (found === undefined) {
-        found = state(
-          0,
-          labelPrefix !== undefined
-            ? {
-                label: `${labelPrefix}.${path || "root"}`,
-                ...(baseOptions ?? {}),
-              }
-            : baseOptions,
-        );
-        cells.set(path, found);
+      const found = cells.get(path);
+      if (typeof found === "function") return found();
+      if (!isTracking()) {
+        if (found === undefined) {
+          cells.set(path, 0);
+          return 0;
+        }
+        return found;
       }
-      return found();
+      const cell = makeState(path, found ?? 0);
+      cells.set(path, cell);
+      return cell();
     },
     invalidate(...paths) {
-      if (!cells.size || !paths.length) return;
+      if (cells.size === 0 || paths.length === 0) return;
       const seen = paths.length > 1 ? new Set<string>() : undefined;
-      batch(() => {
-        for (let current of paths) {
+      if (stateCount === 0) {
+        for (let i = 0; i < paths.length; i++) {
+          let current = paths[i] as string;
           for (;;) {
-            if (seen) {
+            if (seen !== undefined) {
               if (seen.has(current)) break;
               seen.add(current);
             }
             const found = cells.get(current);
-            if (found) update(found, incrementRevision);
+            if (found !== undefined) cells.set(current, (found as number) + 1);
             if (!current) break;
             const split = current.lastIndexOf(separator);
             current = split < 0 ? "" : current.slice(0, split);
           }
         }
-      });
+        return;
+      }
+      let toUpdate: Array<State<number>> | undefined;
+      let firstState: State<number> | undefined;
+      for (let i = 0; i < paths.length; i++) {
+        let current = paths[i] as string;
+        for (;;) {
+          if (seen !== undefined) {
+            if (seen.has(current)) break;
+            seen.add(current);
+          }
+          const found = cells.get(current);
+          if (typeof found === "number") {
+            cells.set(current, found + 1);
+          } else if (found !== undefined) {
+            if (firstState === undefined) firstState = found;
+            else if (toUpdate === undefined) toUpdate = [firstState, found];
+            else toUpdate.push(found);
+          }
+          if (!current) break;
+          const split = current.lastIndexOf(separator);
+          current = split < 0 ? "" : current.slice(0, split);
+        }
+      }
+      if (toUpdate !== undefined) {
+        batch(() => {
+          for (let i = 0; i < toUpdate.length; i++) {
+            update(toUpdate[i] as State<number>, incrementRevision);
+          }
+        });
+      } else if (firstState !== undefined) {
+        update(firstState, incrementRevision);
+      }
     },
   };
 }

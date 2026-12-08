@@ -1,7 +1,7 @@
-import { n as e, t } from "./place-Bo1WnBI1.js";
-import { n } from "./tracking-HwerCAqq.js";
+import { n as e, t } from "./place-CYXSZVQQ.js";
+import { r as n } from "./tracking-DkSte5dL.js";
 import { afterFrames as r } from "./schedule.js";
-import { t as i } from "./lifetime-DdRKdS6U.js";
+import { t as i } from "./lifetime-CTV4yCYR.js";
 // src/dom/caret-at-point.ts
 function a(e, t, n) {
 	let r = e, i = r.caretPositionFromPoint?.(t, n);

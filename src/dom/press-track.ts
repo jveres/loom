@@ -13,11 +13,15 @@ export function trackPress(
   when?: () => boolean,
 ): Stop {
   let active = -1;
-  let press: AbortController | undefined;
+  let view: (Window & typeof globalThis) | typeof globalThis | undefined;
   const release = (): void => {
+    if (view) {
+      view.removeEventListener("pointerup", end);
+      view.removeEventListener("pointercancel", end);
+      el.removeEventListener("pointerleave", end);
+      view = undefined;
+    }
     active = -1;
-    press?.abort();
-    press = undefined;
   };
   const end = (event: Event): void => {
     if ((event as PointerEvent).pointerId !== active) return;
@@ -29,12 +33,10 @@ export function trackPress(
     if (pointer.button !== 0 || active !== -1) return;
     if (when && !untrack(when)) return;
     active = pointer.pointerId;
-    press = new AbortController();
-    const options = { signal: press.signal };
-    const view = el.ownerDocument.defaultView ?? globalThis;
-    view.addEventListener("pointerup", end, options);
-    view.addEventListener("pointercancel", end, options);
-    el.addEventListener("pointerleave", end, options);
+    view = el.ownerDocument.defaultView ?? globalThis;
+    view.addEventListener("pointerup", end);
+    view.addEventListener("pointercancel", end);
+    el.addEventListener("pointerleave", end);
     onChange(true);
   };
   el.addEventListener("pointerdown", down);

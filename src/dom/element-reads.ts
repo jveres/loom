@@ -10,15 +10,22 @@
 import { computed, type Read, sharedSource } from "../loom.js";
 
 // Pooled signals: one per (element, attribute). WeakMap — forgotten elements drop their signals.
-const signals = new WeakMap<Element, Map<string, Read<string | null>>>();
+const signals = /* @__PURE__ */ new WeakMap<
+  Element,
+  Map<string, Read<string | null>>
+>();
 // Elements with at least one SUBSCRIBED attribute signal, each with its per-attribute setters.
 // Entries are removed by each source's disconnect, so this map never outlives its subscribers.
-const watched = new Map<Element, Map<string, (value: string | null) => void>>();
+const watched = /* @__PURE__ */ new Map<
+  Element,
+  Map<string, (value: string | null) => void>
+>();
 let observer: MutationObserver | null = null;
 let rebuildQueued = false;
 
 function deliver(records: MutationRecord[]): void {
-  for (const record of records) {
+  for (let i = 0; i < records.length; i++) {
+    const record = records[i] as MutationRecord;
     const name = record.attributeName;
     if (name === null) continue;
     const el = record.target as Element;
@@ -116,8 +123,14 @@ function memo<V>(
   return value;
 }
 
-const classSignals = new WeakMap<Element, Map<string, Read<boolean>>>();
-const styleSignals = new WeakMap<Element, Map<string, Read<string>>>();
+const classSignals = /* @__PURE__ */ new WeakMap<
+  Element,
+  Map<string, Read<boolean>>
+>();
+const styleSignals = /* @__PURE__ */ new WeakMap<
+  Element,
+  Map<string, Read<string>>
+>();
 
 export function classRead(el: Element, name: string): Read<boolean> {
   return memo(classSignals, el, name, () => {

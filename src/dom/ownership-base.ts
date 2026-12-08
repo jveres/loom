@@ -37,6 +37,7 @@ interface GroupEntry {
 }
 
 interface ArenaEntry extends GroupEntry {
+  readonly group: ResourceArena;
   slot: number;
 }
 
@@ -46,33 +47,65 @@ interface ResourceArena {
   stopping: boolean;
 }
 
-let ownedKey: symbol | undefined;
+const ownedKey = /* @__PURE__ */ Symbol();
 type OwnedNode = Record<symbol, OwnedEffects | undefined>;
+
+function releaseArenaEntry(captured: ArenaEntry): void {
+  const slot = captured.slot;
+  if (slot < 0) return;
+  captured.slot = -1;
+  captured.owner = undefined;
+  captured.resource = undefined;
+  const group = captured.group;
+  if (group.stopping) return;
+  const last = group.entries.pop() as ArenaEntry;
+  if (last !== captured) {
+    group.entries[slot] = last;
+    last.slot = slot;
+  }
+}
 
 function runOwned(
   root: Node,
   fn: (owned: OwnedEntry) => void,
   clear: boolean,
 ): void {
-  const sym = ownedKey;
-  if (sym === undefined) return;
   const onlyChild = root.lastChild;
-  const nodes: Node[] | null =
+  if (
     onlyChild === null ||
     (onlyChild.previousSibling === null &&
       onlyChild.lastChild === null &&
-      (onlyChild as unknown as OwnedNode)[sym] === undefined)
-      ? null
-      : [root];
-  if (nodes !== null) {
-    for (let index = 0; index < nodes.length; index++) {
-      for (
-        let child = (nodes[index] as Node).lastChild;
-        child;
-        child = child.previousSibling
-      ) {
-        nodes.push(child);
+      (onlyChild as unknown as OwnedNode)[ownedKey] === undefined)
+  ) {
+    const target = root as unknown as OwnedNode;
+    const owned = target[ownedKey];
+    if (!owned) return;
+    if (clear) target[ownedKey] = undefined;
+    if (!Array.isArray(owned)) {
+      fn(owned);
+      return;
+    }
+    const list = clear ? owned : owned.slice();
+    let errors: unknown[] | undefined;
+    for (let i = 0; i < list.length; i++) {
+      try {
+        fn(list[i] as OwnedEntry);
+      } catch (error) {
+        errors ??= [];
+        errors.push(error);
       }
+    }
+    throwCollected(errors, "Multiple Loom DOM disposers failed.");
+    return;
+  }
+  const nodes: Node[] = [root];
+  for (let index = 0; index < nodes.length; index++) {
+    for (
+      let child = (nodes[index] as Node).lastChild;
+      child;
+      child = child.previousSibling
+    ) {
+      nodes.push(child);
     }
   }
   let errors: unknown[] | undefined;
@@ -84,15 +117,13 @@ function runOwned(
       errors.push(error);
     }
   };
-  for (let index = nodes === null ? 0 : nodes.length - 1; index >= 0; index--) {
-    const target = (nodes === null
-      ? root
-      : nodes[index]) as unknown as OwnedNode;
-    const owned = target[sym];
+  for (let index = nodes.length - 1; index >= 0; index--) {
+    const target = nodes[index] as unknown as OwnedNode;
+    const owned = target[ownedKey];
     if (!owned) continue;
-    if (clear) target[sym] = undefined;
+    if (clear) target[ownedKey] = undefined;
     if (Array.isArray(owned)) {
-      const list = clear ? owned : [...owned];
+      const list = clear ? owned : owned.slice();
       for (let i = 0; i < list.length; i++) invoke(list[i] as OwnedEntry);
     } else {
       invoke(owned);
@@ -103,46 +134,33 @@ function runOwned(
 }
 
 function attachOwned(node: Node, entry: OwnedEntry): void {
-  ownedKey ??= Symbol();
-  const sym = ownedKey;
   const target = node as unknown as OwnedNode;
-  const owned = target[sym];
-  if (!owned) target[sym] = entry;
+  const owned = target[ownedKey];
+  if (!owned) target[ownedKey] = entry;
   else if (Array.isArray(owned)) owned.push(entry);
-  else target[sym] = [owned, entry];
+  else target[ownedKey] = [owned, entry];
 }
 
 function addOwned(
   node: Node,
   entry: TrackedResource,
   skipDriverHook = false,
-): OwnershipStop | undefined {
+): ArenaEntry | undefined {
   attachOwned(node, entry);
-  let release: OwnershipStop | undefined;
+  let captured: ArenaEntry | undefined;
   const group = activeResourceGroup;
   if (group !== undefined) {
-    const captured: ArenaEntry = {
+    captured = {
+      group,
       owner: node,
       resource: entry,
       index: group.nextIndex++,
       slot: group.entries.length,
     };
     group.entries.push(captured);
-    release = (): void => {
-      const slot = captured.slot;
-      if (slot < 0) return;
-      captured.slot = -1;
-      captured.owner = undefined;
-      captured.resource = undefined;
-      if (group.stopping) return;
-      const last = group.entries.pop() as ArenaEntry;
-      if (last !== captured) {
-        group.entries[slot] = last;
-        last.slot = slot;
-      }
-    };
     if (!skipDriverHook && typeof entry !== "function") {
-      resourceDriver?.onStop(entry, release);
+      const held = captured;
+      resourceDriver?.onStop(entry, () => releaseArenaEntry(held));
     }
   }
   const construction = activeConstruction;
@@ -153,11 +171,10 @@ function addOwned(
       index: construction.length,
     });
   }
-  return release;
+  return captured;
 }
 
 function unregister(node: Node, entry: OwnedEntry): void {
-  if (ownedKey === undefined) return;
   const target = node as unknown as OwnedNode;
   const owned = target[ownedKey];
   if (!owned) return;
@@ -203,19 +220,39 @@ export function ownStoppableResource(
   const driver = requireDriver();
   let owner: Node | undefined = node;
   let held: OwnedResource | undefined = resource;
-  let release = addOwned(node, resource, true);
+  let captured = addOwned(node, resource, true);
+  if (captured === undefined && signal === undefined) {
+    return (): void => {
+      const target = held;
+      if (target === undefined) return;
+      const currentOwner = owner as Node;
+      held = owner = undefined;
+      if ((currentOwner as unknown as OwnedNode)[ownedKey] !== undefined) {
+        unregister(currentOwner, target);
+      }
+      driver.stop(target);
+    };
+  }
   const stop = (): void => {
     if (held !== undefined) driver.stop(held);
   };
   driver.onStop(resource, () => {
     signal?.removeEventListener("abort", stop);
-    release?.();
-    if (owner !== undefined && held !== undefined) unregister(owner, held);
-    owner = held = release = undefined;
+    if (captured !== undefined) releaseArenaEntry(captured);
+    if (
+      owner !== undefined &&
+      held !== undefined &&
+      (owner as unknown as OwnedNode)[ownedKey] !== undefined
+    ) {
+      unregister(owner, held);
+    }
+    owner = held = captured = undefined;
   });
-  if (signal?.aborted) stop();
-  else if (held !== undefined)
-    signal?.addEventListener("abort", stop, { once: true });
+  if (signal !== undefined) {
+    if (signal.aborted) stop();
+    else if (held !== undefined)
+      signal.addEventListener("abort", stop, { once: true });
+  }
   return stop;
 }
 
@@ -368,18 +405,23 @@ function stopResourceGroup(resources: GroupEntry[]): void {
 export function onUnmount(node: Node, stop: OwnershipStop): OwnershipStop {
   let owner: Node | undefined = node;
   let current: OwnershipStop | undefined = stop;
-  let release: OwnershipStop | undefined;
+  let captured: ArenaEntry | undefined;
   const dispose = (): void => {
     const heldStop = current;
     if (!heldStop) return;
     const heldOwner = owner;
-    owner = current = undefined;
-    release?.();
-    release = undefined;
-    if (heldOwner) unregister(heldOwner, dispose);
+    const heldCaptured = captured;
+    owner = current = captured = undefined;
+    if (heldCaptured !== undefined) releaseArenaEntry(heldCaptured);
+    if (
+      heldOwner !== undefined &&
+      (heldOwner as unknown as OwnedNode)[ownedKey] !== undefined
+    ) {
+      unregister(heldOwner, dispose);
+    }
     untrack(heldStop);
   };
-  release = addOwned(node, dispose, true);
+  captured = addOwned(node, dispose, true);
   return dispose;
 }
 
@@ -418,17 +460,22 @@ export function dispose(root: Node): void {
 
 /** Dispose a subtree and detach it even when one of its disposers fails. */
 export function remove(node: Node): void {
-  let errors: unknown[] | undefined;
+  if (!node.parentNode) {
+    dispose(node);
+    return;
+  }
   try {
     dispose(node);
   } catch (error) {
-    errors = [error];
+    try {
+      node.parentNode?.removeChild(node);
+    } catch (removeError) {
+      throwCollected(
+        [error, removeError],
+        "Loom DOM disposal and removal both failed.",
+      );
+    }
+    throw error;
   }
-  try {
-    node.parentNode?.removeChild(node);
-  } catch (error) {
-    errors ??= [];
-    errors.push(error);
-  }
-  throwCollected(errors, "Loom DOM disposal and removal both failed.");
+  node.parentNode?.removeChild(node);
 }

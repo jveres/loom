@@ -14,12 +14,17 @@ const now = (): number => performance.now();
 const Mutable = 1;
 const Watching = 2;
 const Deferred = 256;
+const DeferredQueued = 2048;
+const DEFAULT_MAX_STALE = 200;
 
 const INF = Number.POSITIVE_INFINITY;
 const deferredQueue: Array<EffectNode | undefined> = [];
-const deadlineHeap: Array<[EffectNode, number]> = [];
+const heapNodes: Array<EffectNode | undefined> = [];
+const heapDeadlines: number[] = [];
+let heapSize = 0;
 let maxQueuedDeadline = 0;
 let deferHead = 0;
+let deferTail = 0;
 let drainScheduled = false;
 let drainDeadline = INF; // absolute time (now()+maxStale) the pending drain fires by
 let drainCancel: (() => void) | undefined;
@@ -28,53 +33,61 @@ let scheduling = false;
 let continuationTimer: ReturnType<typeof setTimeout> | undefined;
 
 function pushDeadline(node: EffectNode, deadline: number): void {
-  const entry: [EffectNode, number] = [node, deadline];
-  let index = deadlineHeap.length;
-  deadlineHeap.push(entry);
+  let index = heapSize++;
   while (index > 0) {
     const parent = (index - 1) >> 1;
-    const parentEntry = deadlineHeap[parent] as [EffectNode, number];
-    if (parentEntry[1] <= deadline) break;
-    deadlineHeap[index] = parentEntry;
+    const parentDeadline = heapDeadlines[parent] as number;
+    if (parentDeadline <= deadline) break;
+    heapNodes[index] = heapNodes[parent];
+    heapDeadlines[index] = parentDeadline;
     index = parent;
   }
-  deadlineHeap[index] = entry;
+  heapNodes[index] = node;
+  heapDeadlines[index] = deadline;
 }
 
 function popDeadline(): void {
-  const tail = deadlineHeap.pop() as [EffectNode, number];
-  const length = deadlineHeap.length;
-  if (length === 0) return;
+  const last = --heapSize;
+  const tailNode = heapNodes[last];
+  const tailDeadline = heapDeadlines[last] as number;
+  heapNodes[last] = undefined;
+  if (last === 0) return;
   let index = 0;
   while (true) {
     const left = index * 2 + 1;
-    if (left >= length) break;
+    if (left >= last) break;
     const right = left + 1;
     const child =
-      right < length &&
-      (deadlineHeap[right] as [EffectNode, number])[1] <
-        (deadlineHeap[left] as [EffectNode, number])[1]
+      right < last &&
+      (heapDeadlines[right] as number) < (heapDeadlines[left] as number)
         ? right
         : left;
-    const childEntry = deadlineHeap[child] as [EffectNode, number];
-    if (tail[1] <= childEntry[1]) break;
-    deadlineHeap[index] = childEntry;
+    const childDeadline = heapDeadlines[child] as number;
+    if (tailDeadline <= childDeadline) break;
+    heapNodes[index] = heapNodes[child];
+    heapDeadlines[index] = childDeadline;
     index = child;
   }
-  deadlineHeap[index] = tail;
+  heapNodes[index] = tailNode;
+  heapDeadlines[index] = tailDeadline;
 }
 
 function soonestPendingDeadline(): number {
-  if (deadlineHeap.length === 0) {
-    while (deferHead < deferredQueue.length) {
+  if (heapSize === 0) {
+    while (deferHead < deferTail) {
       const node = deferredQueue[deferHead];
-      if (node?.deferredQueued) return node.deferDeadline as number;
+      if (node !== undefined && (node.flags & DeferredQueued) !== 0)
+        return node.deferDeadline as number;
       deferredQueue[deferHead++] = undefined;
     }
   } else {
-    while (deadlineHeap.length !== 0) {
-      const [node, deadline] = deadlineHeap[0] as [EffectNode, number];
-      if (node.deferredQueued && node.deferDeadline === deadline)
+    while (heapSize !== 0) {
+      const node = heapNodes[0] as EffectNode;
+      const deadline = heapDeadlines[0] as number;
+      if (
+        (node.flags & DeferredQueued) !== 0 &&
+        node.deferDeadline === deadline
+      )
         return deadline;
       popDeadline();
     }
@@ -82,17 +95,9 @@ function soonestPendingDeadline(): number {
   return INF;
 }
 
-// An inline scheduler is invoked from graph notify(), before propagate() has necessarily visited
-// the rest of the graph. Draining at that point can commit a dirty state before later subscribers
-// are marked, making them observe a clean dependency and miss the update. Walk upstream from each
-// queued effect and down Mutable branches; a still-Watching subscriber means the current propagation
-// sweep has not reached it yet.
-//
-// This proof is only paid by a scheduler that calls its drain inline. The default scheduler and
-// ordinary async custom schedulers never enter it.
 function propagationStillActive(): boolean {
   const seen = new Set<ReactiveNode>();
-  for (let index = deferHead; index < deferredQueue.length; index++) {
+  for (let index = deferHead; index < deferTail; index++) {
     const node = deferredQueue[index];
     if (node === undefined || node.flags === 0) continue;
     let link = node.deps;
@@ -132,9 +137,6 @@ function cancelContinuation(): void {
   continuationTimer = undefined;
 }
 
-// A synchronous scheduler can report an exhausted budget. Rescheduling it in the same call stack
-// spins forever, so continue on a fresh task. The heap is consulted then, preserving the original
-// enqueue-time deadline and incorporating any tighter work added before the continuation runs.
 function scheduleContinuation(): void {
   if (continuationTimer !== undefined) return;
   continuationTimer = setTimeout(() => {
@@ -148,8 +150,6 @@ function scheduleContinuation(): void {
   }, 0);
 }
 
-// Default scheduler: requestIdleCallback (idle-first, with a maxStale timeout floor) where present,
-// else a setTimeout floor. Both give the drain a budget so a forced (no-idle) run yields the frame.
 function defaultDeferScheduler(
   drain: (hasBudget: () => boolean) => void,
   maxStale: number,
@@ -168,8 +168,6 @@ function defaultDeferScheduler(
     const id = g.requestIdleCallback(
       (dl) => {
         const end = now() + 5;
-        // Idle: ride the remaining idle time. Forced (no idle): a fixed budget so we make bounded
-        // progress instead of either starving or blocking the frame.
         drain(() => (dl.didTimeout ? now() < end : dl.timeRemaining() > 0));
       },
       { timeout: maxStale },
@@ -183,19 +181,24 @@ function defaultDeferScheduler(
   return () => clearTimeout(id);
 }
 
-// Add a deferred effect and its deferred owner chain to the lane, parent first. Nested effects are
-// dependencies of their parent, so a shared signal can encounter the child first; running that
-// stale child before its dirty parent would do duplicate work immediately before the parent
-// disposes it. This mirrors queueEffect's reverse insertion in the synchronous lane.
-//
-// Clear Watching on the node graph propagation actually notified. Parent placeholders stay armed
-// until propagation reaches them; that is the barrier which prevents an inline scheduler from
-// consuming shared dirty state too early. An already-queued parent is necessarily earlier in the
-// FIFO, so it is also where this walk can stop. flushScope may re-offer the first node itself
-// (pause→resume mid-flight); that duplicate remains clock-free.
+function recordDeadline(node: EffectNode, deadline: number): void {
+  node.deferDeadline = deadline;
+  if (heapSize !== 0) {
+    pushDeadline(node, deadline);
+  } else if (deadline >= maxQueuedDeadline) {
+    maxQueuedDeadline = deadline;
+  } else {
+    for (let i = deferHead; i < deferTail; i++) {
+      const prev = deferredQueue[i];
+      if (prev) pushDeadline(prev, prev.deferDeadline as number);
+    }
+  }
+}
+
 function deferEffect(node: EffectNode): void {
-  node.flags &= ~Watching;
-  if (node.deferredQueued) {
+  const initialFlags = node.flags & ~Watching;
+  if (initialFlags & DeferredQueued) {
+    node.flags = initialFlags;
     if (!drainScheduled && continuationTimer !== undefined) {
       const deadline = soonestPendingDeadline();
       if (deadline < INF)
@@ -205,89 +208,110 @@ function deferEffect(node: EffectNode): void {
   }
 
   const enqueuedAt = now();
-  const firstInsertedIndex = deferredQueue.length;
-  let timeout = node.maxStale as number;
+  const firstMaxStale = node.maxStale ?? DEFAULT_MAX_STALE;
+  const firstDeadline = enqueuedAt + firstMaxStale;
+  node.flags = initialFlags | DeferredQueued;
+
+  const firstParent = node.subs?.sub as EffectNode | undefined;
+  if (
+    firstParent === undefined ||
+    (firstParent.flags & (Deferred | Watching | DeferredQueued)) !==
+      (Deferred | Watching)
+  ) {
+    deferredQueue[deferTail++] = node;
+    recordDeadline(node, firstDeadline);
+    if (
+      !drainActive &&
+      !scheduling &&
+      (!drainScheduled || firstDeadline < drainDeadline)
+    ) {
+      scheduleDrain(firstDeadline, firstMaxStale);
+    }
+    return;
+  }
+
+  const firstInsertedIndex = deferTail;
+  deferredQueue[deferTail++] = node;
+  recordDeadline(node, firstDeadline);
+  let timeout = firstMaxStale;
+  let current: EffectNode = firstParent;
 
   while (true) {
-    node.deferredQueued = true;
-    deferredQueue.push(node);
-    const maxStale = node.maxStale as number;
-    const deadline = enqueuedAt + maxStale;
-    node.deferDeadline = deadline;
-    if (deadlineHeap.length !== 0) {
-      pushDeadline(node, deadline);
-    } else if (deadline >= maxQueuedDeadline) {
-      maxQueuedDeadline = deadline;
-    } else {
-      for (let i = deferHead; i < deferredQueue.length; i++) {
-        const prev = deferredQueue[i];
-        if (prev) pushDeadline(prev, prev.deferDeadline as number);
-      }
-    }
+    current.flags |= DeferredQueued;
+    deferredQueue[deferTail++] = current;
+    const maxStale = current.maxStale ?? DEFAULT_MAX_STALE;
+    recordDeadline(current, enqueuedAt + maxStale);
     if (maxStale < timeout) timeout = maxStale;
 
-    const parent = node.subs?.sub as EffectNode | undefined;
+    const parent = current.subs?.sub as EffectNode | undefined;
     if (
       parent === undefined ||
-      (parent.flags & (Deferred | Watching)) !== (Deferred | Watching) ||
-      parent.deferredQueued
+      (parent.flags & (Deferred | Watching | DeferredQueued)) !==
+        (Deferred | Watching)
     )
       break;
-    node = parent;
+    current = parent;
   }
 
   let left = firstInsertedIndex;
-  let right = deferredQueue.length - 1;
+  let right = deferTail - 1;
   while (left < right) {
     const first = deferredQueue[left] as EffectNode;
     deferredQueue[left++] = deferredQueue[right];
     deferredQueue[right--] = first;
   }
 
-  scheduleDrain(enqueuedAt + timeout, timeout);
+  const minDeadline = enqueuedAt + timeout;
+  if (
+    !drainActive &&
+    !scheduling &&
+    (!drainScheduled || minDeadline < drainDeadline)
+  ) {
+    scheduleDrain(minDeadline, timeout);
+  }
 }
 
-// Compare absolute fire-by times: a pending drain that already fires in time stands; a tighter
-// deadline replaces it. `timeout` is the relative floor handed to the scheduler. The scheduler is
-// read per schedule so a configure({ deferScheduler }) override applies to the next drain.
+function onScheduledDrain(hasBudget: () => boolean): void {
+  if (scheduling && propagationStillActive()) {
+    drainScheduled = false;
+    drainDeadline = INF;
+    drainCancel = undefined;
+    scheduleContinuation();
+    return;
+  }
+  drainDeferred(hasBudget);
+}
+
 function scheduleDrain(deadline: number, timeout: number): void {
-  // Effects queued by the active drain are appended to the same FIFO and consumed by its loop. If
-  // budget runs out, the tail logic below requests one continuation using the heap's true minimum.
   if (drainActive || scheduling) return;
   if (drainScheduled && drainDeadline <= deadline) return;
   drainCancel?.();
   drainScheduled = true;
   drainDeadline = deadline;
-  // A custom scheduler may invoke drain synchronously. Guard that callback until the current graph
-  // propagation finishes, and defer a zero-budget continuation to a fresh task.
   scheduling = true;
   try {
     const scheduler: DeferScheduler =
       deferredLane.scheduler ?? defaultDeferScheduler;
-    const cancel = scheduler((hasBudget) => {
-      if (scheduling && propagationStillActive()) {
-        drainScheduled = false;
-        drainDeadline = INF;
-        drainCancel = undefined;
-        scheduleContinuation();
-        return;
-      }
-      drainDeferred(hasBudget);
-    }, timeout);
-    // A synchronous scheduler may already have consumed this drain. Store its cancel callback only
-    // if this exact request is still pending.
+    const cancel = scheduler(onScheduledDrain, timeout);
     if (drainScheduled && drainDeadline === deadline) drainCancel = cancel;
   } finally {
     scheduling = false;
   }
-  if (!drainScheduled && deferHead < deferredQueue.length) {
+  if (!drainScheduled && deferHead < deferTail) {
     scheduleContinuation();
   }
 }
 
-// Run queued deferred effects while there's budget; reschedule any leftover. Each runs via the
-// core's effect runner (honouring the dirty check, re-tracking deps, skipping a now-paused scope),
-// which coalesces every change since it was queued into one run at the latest value.
+function runDeferredNode(node: EffectNode): void {
+  try {
+    runEffect(node);
+  } catch (error) {
+    setTimeout(() => {
+      throw error;
+    }, 0);
+  }
+}
+
 function drainDeferred(hasBudget: () => boolean): void {
   if (drainActive) return;
   drainScheduled = false;
@@ -295,34 +319,21 @@ function drainDeferred(hasBudget: () => boolean): void {
   drainCancel = undefined;
   drainActive = true;
   try {
-    while (deferHead < deferredQueue.length && hasBudget()) {
-      // Every slot at/after the monotonic head is live; only passed slots are cleared for GC.
+    while (deferHead < deferTail && hasBudget()) {
       const node = deferredQueue[deferHead] as EffectNode;
-      deferredQueue[deferHead] = undefined; // release the slot as we pass the head
-      deferHead++;
-      node.deferredQueued = false;
-      if (node.flags !== 0) {
-        // flags 0 = stopped while queued
-        try {
-          runEffect(node);
-        } catch (error) {
-          // Only reachable with no onError boundary (reportEffectError rethrows). Aborting the
-          // drain here would wedge every effect queued behind this one — the tail reschedule
-          // never runs and their deferredQueued flags block re-enqueueing forever. Re-throw on a
-          // fresh task instead: window.onerror still fires, the drain keeps going.
-          setTimeout(() => {
-            throw error;
-          }, 0);
-        }
+      deferredQueue[deferHead++] = undefined;
+      const flags = node.flags;
+      if (flags !== 0) {
+        node.flags = flags & ~DeferredQueued;
+        runDeferredNode(node);
       }
     }
-  } finally {
+  } catch (error) {
     drainActive = false;
+    throw error;
   }
-  if (deferHead < deferredQueue.length) {
-    // Leftovers keep their enqueue-time deadlines: reschedule with the time remaining to the
-    // soonest one, not a fresh maxStale. The deadline heap makes repeated one-item drains O(n log n)
-    // instead of rescanning an n, n-1, n-2... tail (O(n²)).
+  drainActive = false;
+  if (deferHead < deferTail) {
     const soonest = soonestPendingDeadline();
     if (soonest < INF) {
       if (scheduling) scheduleContinuation();
@@ -330,18 +341,18 @@ function drainDeferred(hasBudget: () => boolean): void {
       return;
     }
   }
-  // The queue was fully consumed, or every leftover stopped while queued.
   clearDeferredQueue();
 }
 
 function clearDeferredQueue(): void {
   deferredQueue.length = 0;
-  deadlineHeap.length = 0;
+  heapNodes.length = 0;
+  heapDeadlines.length = 0;
+  heapSize = 0;
   maxQueuedDeadline = 0;
   deferHead = 0;
+  deferTail = 0;
   cancelContinuation();
 }
 
-// Install: hand the core our enqueue, capture its internals as plain locals (no per-call
-// live-binding getters — see the install seam's comment in loom.ts).
 const runEffect = installDeferredLane(deferEffect);

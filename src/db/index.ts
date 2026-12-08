@@ -62,19 +62,13 @@ function handle<S extends Schema<S>>(native: IDBDatabase): Database<S> {
   native.onversionchange = () => close("versionchange");
   native.onclose = () => close("terminated");
 
-  const run = <N extends StoreName<S>, T>(
-    stores: readonly N[],
+  const runValidated = <N extends StoreName<S>, T>(
+    names: N[],
     mode: "readonly" | "readwrite",
     body: (tx: WriteTransaction<S, N>) => T | Promise<T>,
     signal?: AbortSignal,
   ) => {
     if (!open) return Promise.reject(closedError());
-    let names: N[];
-    try {
-      names = storeNames(stores);
-    } catch (error) {
-      return Promise.reject(error);
-    }
     // Every admitted transaction keeps the notification bus alive through commit.
     const done = bus.retain();
     return transact(
@@ -88,6 +82,22 @@ function handle<S extends Schema<S>>(native: IDBDatabase): Database<S> {
     );
   };
 
+  const run = <N extends StoreName<S>, T>(
+    stores: readonly N[],
+    mode: "readonly" | "readwrite",
+    body: (tx: WriteTransaction<S, N>) => T | Promise<T>,
+    signal?: AbortSignal,
+  ) => {
+    if (!open) return Promise.reject(closedError());
+    let names: N[];
+    try {
+      names = storeNames(stores);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return runValidated(names, mode, body, signal);
+  };
+
   return {
     connection: () => connection(),
     crossTab: modeRead(bus),
@@ -98,6 +108,7 @@ function handle<S extends Schema<S>>(native: IDBDatabase): Database<S> {
       body: (tx: ReadTransaction<S, N>) => T | Promise<T>,
     ) {
       const names = storeNames(stores);
+      const nameSet = new Set<string>(names);
       let result!: Resource<T>;
       const owner = scope(
         () => {
@@ -105,9 +116,7 @@ function handle<S extends Schema<S>>(native: IDBDatabase): Database<S> {
           const invalidation = source<number>((set) => {
             set(++revision); // Reconnect always refreshes, even after missed events.
             if (!open) return () => {};
-            const unsubscribe = bus.subscribe(new Set(names), () =>
-              set(++revision),
-            );
+            const unsubscribe = bus.subscribe(nameSet, () => set(++revision));
             const disconnect = () => {
               unsubscribe();
               disconnectors.delete(disconnect);
@@ -119,10 +128,12 @@ function handle<S extends Schema<S>>(native: IDBDatabase): Database<S> {
             // Read connection first: closing detaches the invalidation dependency.
             if (connection() !== "open") return Promise.reject(closedError());
             invalidation(); // Subscribe before starting the snapshot transaction.
-            return run(names, "readonly", body, signal).then((value) => {
-              if (!open) throw closedError();
-              return value;
-            });
+            return runValidated(names, "readonly", body, signal).then(
+              (value) => {
+                if (!open) throw closedError();
+                return value;
+              },
+            );
           });
         },
         { internal: true },

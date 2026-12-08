@@ -1,23 +1,7 @@
-// A minimal fixed-row-height windowing list: only the rows in (and just around) the viewport are
-// kept in the DOM. `el` is an in-flow, full-height holder (a spacer sets its height) meant to be
-// placed inside an existing scroll container — it does not introduce its own scrollbar; the visible
-// window is computed from that parent's scroll position. Rows are positioned with translateY (a
-// compositor transform, no per-row layout). `render(item, reuse)` creates a row when reuse is null,
-// else updates it in place. Standalone from the full DOM binding entrypoint; it shares only Loom's
-// small node-ownership layer so reactive rows are torn down correctly.
-//
-// Contract: the elements returned by `render` must be absolutely positioned within `el` (which this
-// module sets to `position: relative`); this module only sets their `transform`. Rows participate in
-// Loom's node ownership: replacement, eviction, and stop dispose their subtree before removal.
-
 import { throwCollected } from "../core/errors.js";
 import { untrack } from "../core/tracking.js";
 import { dispose, onUnmount, remove } from "./ownership-base.js";
 
-// The backing data: the windower needs only the total count (for scroll height) and random access
-// to the items currently in the viewport — never the whole list. A plain array satisfies this
-// (`length` + `Array.prototype.at`), or pass a lazy `{ length, at }` to avoid materializing every
-// item each update (the visible window builds only ~viewport-height items).
 export interface ListSource<T> {
   readonly length: number;
   at(index: number): T | undefined;
@@ -70,8 +54,10 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
   el.style.position = "relative";
   const sizer = doc.createElement("div");
   sizer.style.cssText = "width:1px;pointer-events:none";
-  el.append(sizer);
+  el.appendChild(sizer);
   let items: ListSource<T> = [];
+  let itemsArray: readonly T[] | null = items as readonly T[];
+
   interface MountedRow {
     row: HTMLElement;
     /** Source revision/index last rendered; unchanged stationary rows need no render call. */
@@ -79,7 +65,13 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
     index: number;
     pass: number;
   }
+
   const mounted = new Map<string | number, MountedRow>();
+  let pendingItem!: T;
+  let pendingReuse: HTMLElement | null = null;
+  const callRender = (): HTMLElement =>
+    options.render(pendingItem, pendingReuse);
+
   let scroller: HTMLElement | null = null;
   let raf = 0;
   let revision = 0;
@@ -94,7 +86,6 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
     if (!sp) return;
     const vh = sp.clientHeight;
     if (vh === 0) return; // hidden (e.g. inactive tab); reconciles again when shown
-    // How far el's top sits above the scroll viewport's top = the scroll offset into the list.
     const offset =
       sp.getBoundingClientRect().top - el.getBoundingClientRect().top;
     const total = items.length;
@@ -112,57 +103,69 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
     // Only a completed pass can be skipped. Failed rendering must remain retryable.
     windowRevision = -1;
     const currentPass = ++pass;
-    const disposalErrors: unknown[] = [];
+    let disposalErrors: unknown[] | undefined;
+    let kept = 0;
+    const arr = itemsArray;
+
     for (let i = start; i < end; i++) {
-      // `at` is caller-supplied on ListSource; a lazy source whose length/at disagree could return
-      // undefined inside the window. Skip rather than feed undefined to key()/render() typed as T.
-      const item = items.at(i);
+      const item = arr !== null ? arr[i] : items.at(i);
       if (item === undefined) continue;
       const k = options.key(item);
       const existing = mounted.get(k);
       if (existing !== undefined) {
-        existing.pass = currentPass;
+        if (existing.pass !== currentPass) {
+          existing.pass = currentPass;
+          kept++;
+        }
         if (existing.revision === revision && existing.index === i) {
           continue;
         }
       }
-      const previousRow = existing?.row ?? null;
-      const row = untrack(() => options.render(item, previousRow));
+      pendingItem = item;
+      pendingReuse = existing?.row ?? null;
+      const row = untrack(callRender);
       row.style.transform = `translateY(${i * h}px)`;
       if (existing === undefined) {
-        el.append(row);
+        el.appendChild(row);
         mounted.set(k, { row, revision, index: i, pass: currentPass });
+        kept++;
       } else {
         const prev = existing.row;
         existing.revision = revision;
         existing.index = i;
         if (row !== prev) {
-          // render() is meant to update `existing` in place, but tolerate a fresh element too.
-          prev.before(row);
-          // Publish the replacement before cleanup: remove() still detaches the old row when one of
-          // its disposers throws, and the list must not retain that detached element afterward.
+          prev.parentNode?.insertBefore(row, prev);
           existing.row = row;
           try {
             remove(prev);
           } catch (error) {
+            disposalErrors ??= [];
             disposalErrors.push(error);
           }
         }
       }
     }
-    for (const [k, entry] of mounted)
-      if (entry.pass !== currentPass) {
-        mounted.delete(k);
-        try {
-          remove(entry.row);
-        } catch (error) {
-          disposalErrors.push(error);
+
+    if (kept !== mounted.size) {
+      for (const [k, entry] of mounted) {
+        if (entry.pass !== currentPass) {
+          mounted.delete(k);
+          try {
+            remove(entry.row);
+          } catch (error) {
+            disposalErrors ??= [];
+            disposalErrors.push(error);
+          }
         }
       }
-    throwCollected(
-      disposalErrors,
-      "Multiple virtual-list rows failed to dispose.",
-    );
+    }
+
+    if (disposalErrors !== undefined) {
+      throwCollected(
+        disposalErrors,
+        "Multiple virtual-list rows failed to dispose.",
+      );
+    }
     windowStart = start;
     windowEnd = end;
     windowRevision = revision;
@@ -176,7 +179,6 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
     });
   };
 
-  // The scroll container is resolved on first reconcile (el must be mounted first).
   const ensureScroller = (): void => {
     if (scroller || stopped) return;
     const sp = el.parentElement;
@@ -212,8 +214,9 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
     setItems(next) {
       if (stopped) return;
       items = next;
+      itemsArray = Array.isArray(next) ? (next as readonly T[]) : null;
       revision++;
-      sizer.style.height = `${items.length * h}px`;
+      sizer.style.height = `${next.length * h}px`;
       ensureScroller();
       reconcile();
     },
@@ -224,8 +227,6 @@ export function virtualList<T>(options: VirtualListOptions<T>): VirtualList<T> {
     scrollToEnd() {
       if (stopped || !scroller) return;
       scroller.scrollTop = scroller.scrollHeight;
-      // Window the new position now, as scrollToIndex does: waiting for the scroll event leaves
-      // the newly revealed rows blank for a frame.
       reconcile();
     },
     scrollToIndex(index) {

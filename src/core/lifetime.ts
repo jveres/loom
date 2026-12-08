@@ -13,14 +13,16 @@ export function lifetime(signal?: AbortSignal): {
     active = false;
     signal?.removeEventListener("abort", stop);
     let errors: unknown[] | undefined;
-    for (const cleanup of cleanups.splice(0)) {
+    const len = cleanups.length;
+    for (let i = 0; i < len; i++) {
       try {
-        cleanup();
+        (cleanups[i] as () => void)();
       } catch (error) {
         errors ??= [];
         errors.push(error);
       }
     }
+    cleanups.length = 0;
     throwCollected(errors, "Multiple Loom resource cleanups failed.");
   };
   if (active) signal?.addEventListener("abort", stop, { once: true });

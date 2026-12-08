@@ -1,80 +1,80 @@
-import { a as e, u as t } from "./loom-aSlsO52R.js";
+import { a as e, u as t } from "./loom-CauqBT8k.js";
 // src/core/defer.ts
-var n = () => performance.now(), r = 1, i = 2, a = 1e400, o = [], s = [], c = 0, l = 0, u = !1, d = a, f, p = !1, m = !1, h;
-function g(e, t) {
-	let n = [e, t], r = s.length;
-	for (s.push(n); r > 0;) {
-		let e = r - 1 >> 1, n = s[e];
-		if (n[1] <= t) break;
-		s[r] = n, r = e;
+var n = () => performance.now(), r = 1, i = 2, a = 2048, o = 200, s = 1e400, c = [], l = [], u = [], d = 0, f = 0, p = 0, m = 0, h = !1, g = s, _, v = !1, y = !1, b;
+function x(e, t) {
+	let n = d++;
+	for (; n > 0;) {
+		let e = n - 1 >> 1, r = u[e];
+		if (r <= t) break;
+		l[n] = l[e], u[n] = r, n = e;
 	}
-	s[r] = n;
+	l[n] = e, u[n] = t;
 }
-function _() {
-	let e = s.pop(), t = s.length;
-	if (t === 0) return;
-	let n = 0;
+function S() {
+	let e = --d, t = l[e], n = u[e];
+	if (l[e] = void 0, e === 0) return;
+	let r = 0;
 	for (;;) {
-		let r = n * 2 + 1;
-		if (r >= t) break;
-		let i = r + 1, a = i < t && s[i][1] < s[r][1] ? i : r, o = s[a];
-		if (e[1] <= o[1]) break;
-		s[n] = o, n = a;
+		let t = r * 2 + 1;
+		if (t >= e) break;
+		let i = t + 1, a = i < e && u[i] < u[t] ? i : t, o = u[a];
+		if (n <= o) break;
+		l[r] = l[a], u[r] = o, r = a;
 	}
-	s[n] = e;
+	l[r] = t, u[r] = n;
 }
-function v() {
-	if (s.length === 0) for (; l < o.length;) {
-		let e = o[l];
-		if (e?.deferredQueued) return e.deferDeadline;
-		o[l++] = void 0;
+function C() {
+	if (d === 0) for (; p < m;) {
+		let e = c[p];
+		if (e !== void 0 && (e.flags & a) !== 0) return e.deferDeadline;
+		c[p++] = void 0;
 	}
-	else for (; s.length !== 0;) {
-		let [e, t] = s[0];
-		if (e.deferredQueued && e.deferDeadline === t) return t;
-		_();
+	else for (; d !== 0;) {
+		let e = l[0], t = u[0];
+		if ((e.flags & a) !== 0 && e.deferDeadline === t) return t;
+		S();
 	}
-	return a;
+	return s;
 }
-function y() {
+function w() {
 	let e = /* @__PURE__ */ new Set();
-	for (let t = l; t < o.length; t++) {
-		let n = o[t];
+	for (let t = p; t < m; t++) {
+		let n = c[t];
 		if (n === void 0 || n.flags === 0) continue;
 		let r = n.deps;
 		for (; r !== void 0;) {
-			if (b(r.dep, e)) return !0;
+			if (T(r.dep, e)) return !0;
 			r = r.nextDep;
 		}
 	}
 	return !1;
 }
-function b(e, t) {
+function T(e, t) {
 	if (t.has(e)) return !1;
 	t.add(e);
 	let n = e.subs;
 	for (; n !== void 0;) {
 		let e = n.sub;
-		if (e.flags & i || (e.flags & r) !== 0 && b(e, t)) return !0;
+		if (e.flags & i || (e.flags & r) !== 0 && T(e, t)) return !0;
 		n = n.nextSub;
 	}
 	for (n = e.deps; n !== void 0;) {
-		if (b(n.dep, t)) return !0;
+		if (T(n.dep, t)) return !0;
 		n = n.nextDep;
 	}
 	return !1;
 }
-function x() {
-	h !== void 0 && (clearTimeout(h), h = void 0);
+function E() {
+	b !== void 0 && (clearTimeout(b), b = void 0);
 }
-function S() {
-	h === void 0 && (h = setTimeout(() => {
-		h = void 0;
-		let e = v();
-		e < a ? T(e, Math.max(0, e - n())) : D();
+function D() {
+	b === void 0 && (b = setTimeout(() => {
+		b = void 0;
+		let e = C();
+		e < s ? M(e, Math.max(0, e - n())) : F();
 	}, 0));
 }
-function C(e, t) {
+function O(e, t) {
 	let r = globalThis;
 	if (typeof r.requestIdleCallback == "function") {
 		let i = r.requestIdleCallback((t) => {
@@ -89,78 +89,97 @@ function C(e, t) {
 	}, t);
 	return () => clearTimeout(i);
 }
-function w(e) {
-	if (e.flags &= -3, e.deferredQueued) {
-		if (!u && h !== void 0) {
-			let e = v();
-			e < a && T(e, Math.max(0, e - n()));
+function k(e, t) {
+	if (e.deferDeadline = t, d !== 0) x(e, t);
+	else if (t >= f) f = t;
+	else for (let e = p; e < m; e++) {
+		let t = c[e];
+		t && x(t, t.deferDeadline);
+	}
+}
+function A(e) {
+	let t = e.flags & -3;
+	if (t & a) {
+		if (e.flags = t, !h && b !== void 0) {
+			let e = C();
+			e < s && M(e, Math.max(0, e - n()));
 		}
 		return;
 	}
-	let t = n(), r = o.length, i = e.maxStale;
+	let r = n(), i = e.maxStale ?? o, l = r + i;
+	e.flags = t | a;
+	let u = e.subs?.sub;
+	if (u === void 0 || (u.flags & 2306) != 258) {
+		c[m++] = e, k(e, l), !v && !y && (!h || l < g) && M(l, i);
+		return;
+	}
+	let d = m;
+	c[m++] = e, k(e, l);
+	let f = i, p = u;
 	for (;;) {
-		e.deferredQueued = !0, o.push(e);
-		let n = e.maxStale, r = t + n;
-		if (e.deferDeadline = r, s.length !== 0) g(e, r);
-		else if (r >= c) c = r;
-		else for (let e = l; e < o.length; e++) {
-			let t = o[e];
-			t && g(t, t.deferDeadline);
-		}
-		n < i && (i = n);
-		let a = e.subs?.sub;
-		if (a === void 0 || (a.flags & 258) != 258 || a.deferredQueued) break;
-		e = a;
+		p.flags |= a, c[m++] = p;
+		let e = p.maxStale ?? o;
+		k(p, r + e), e < f && (f = e);
+		let t = p.subs?.sub;
+		if (t === void 0 || (t.flags & 2306) != 258) break;
+		p = t;
 	}
-	let d = r, f = o.length - 1;
-	for (; d < f;) {
-		let e = o[d];
-		o[d++] = o[f], o[f--] = e;
+	let _ = d, x = m - 1;
+	for (; _ < x;) {
+		let e = c[_];
+		c[_++] = c[x], c[x--] = e;
 	}
-	T(t + i, i);
+	let S = r + f;
+	!v && !y && (!h || S < g) && M(S, f);
 }
-function T(t, n) {
-	if (!(p || m) && !(u && d <= t)) {
-		f?.(), u = !0, d = t, m = !0;
+function j(e) {
+	y && w() ? (h = !1, g = s, _ = void 0, D()) : P(e);
+}
+function M(t, n) {
+	if (!(v || y) && !(h && g <= t)) {
+		_?.(), h = !0, g = t, y = !0;
 		try {
-			let r = (e.scheduler ?? C)((e) => {
-				m && y() ? (u = !1, d = a, f = void 0, S()) : E(e);
-			}, n);
-			u && d === t && (f = r);
+			let r = (e.scheduler ?? O)(j, n);
+			h && g === t && (_ = r);
 		} finally {
-			m = !1;
+			y = !1;
 		}
-		!u && l < o.length && S();
+		!h && p < m && D();
 	}
 }
-function E(e) {
-	if (!p) {
-		u = !1, d = a, f = void 0, p = !0;
+function N(e) {
+	try {
+		I(e);
+	} catch (e) {
+		setTimeout(() => {
+			throw e;
+		}, 0);
+	}
+}
+function P(e) {
+	if (!v) {
+		h = !1, g = s, _ = void 0, v = !0;
 		try {
-			for (; l < o.length && e();) {
-				let e = o[l];
-				if (o[l] = void 0, l++, e.deferredQueued = !1, e.flags !== 0) try {
-					O(e);
-				} catch (e) {
-					setTimeout(() => {
-						throw e;
-					}, 0);
-				}
+			for (; p < m && e();) {
+				let e = c[p];
+				c[p++] = void 0;
+				let t = e.flags;
+				t !== 0 && (e.flags = t & -2049, N(e));
 			}
-		} finally {
-			p = !1;
+		} catch (e) {
+			throw v = !1, e;
 		}
-		if (l < o.length) {
-			let e = v();
-			if (e < a) {
-				m ? S() : T(e, Math.max(0, e - n()));
+		if (v = !1, p < m) {
+			let e = C();
+			if (e < s) {
+				y ? D() : M(e, Math.max(0, e - n()));
 				return;
 			}
 		}
-		D();
+		F();
 	}
 }
-function D() {
-	o.length = 0, s.length = 0, c = 0, l = 0, x();
+function F() {
+	c.length = 0, l.length = 0, u.length = 0, d = 0, f = 0, p = 0, m = 0, E();
 }
-var O = t(w);
+var I = t(A);

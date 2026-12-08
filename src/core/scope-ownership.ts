@@ -37,6 +37,7 @@ export interface ScopeNode {
 }
 
 const Paused = 128;
+const DirectPaused = 8192;
 
 // Add `delta` to the paused-ancestor count of `node` and its whole subtree (every descendant gains
 // or loses this scope as a paused ancestor). Walks all children, including independently-paused ones.
@@ -51,9 +52,7 @@ export function bumpPausedCount(node: ScopeNode, delta: number): void {
       const flags = effectNode.flags;
       if (flags === 0) continue;
       effectNode.flags =
-        next > 0 || effectNode.directPausedCount
-          ? flags | Paused
-          : flags & ~Paused;
+        next > 0 || flags & DirectPaused ? flags | Paused : flags & ~Paused;
     }
   }
   const children = node.children;
@@ -62,14 +61,16 @@ export function bumpPausedCount(node: ScopeNode, delta: number): void {
   }
 }
 
+const reindexResource = (moved: OwnedScopeResource, index: number): void => {
+  moved.ownerIndex = index;
+};
+
 export function stopScopeResource(resource: OwnedScopeResource): void {
   if (resource.stopped) return;
   resource.stopped = true;
   const owner = resource.owner;
   if (owner !== undefined && !owner.stopped) {
-    swapRemove(owner.resources, resource.ownerIndex, (moved, index) => {
-      moved.ownerIndex = index;
-    });
+    swapRemove(owner.resources, resource.ownerIndex, reindexResource);
   }
   resource.owner = undefined;
   resource.ownerIndex = -1;

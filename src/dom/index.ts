@@ -137,8 +137,15 @@ const SVG_TAG_LIST = [
 ] as const;
 let svgTags: Set<string> | undefined;
 const isSvgTag = (tag: string): boolean => {
+  const len = tag.length;
+  if (len <= 3) {
+    return len === 1
+      ? tag === "g"
+      : len === 3 && (tag === "svg" || tag === "use");
+  }
+  if (tag === "span" || tag === "button") return false;
   svgTags ??= new Set(
-    "svg g defs symbol use switch foreignObject image path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker filter feGaussianBlur feOffset feBlend feColorMatrix feComposite feFlood feMerge feMergeNode feMorphology feDropShadow feImage feTile feTurbulence feDisplacementMap".split(
+    "defs symbol switch foreignObject image path rect circle ellipse line polyline polygon text tspan textPath linearGradient radialGradient stop clipPath mask pattern marker filter feGaussianBlur feOffset feBlend feColorMatrix feComposite feFlood feMerge feMergeNode feMorphology feDropShadow feImage feTile feTurbulence feDisplacementMap".split(
       " ",
     ),
   );
@@ -523,13 +530,13 @@ function dynamic(
             node = node.nextSibling
           )
             mounted.push(node);
-          const next: Node[] = withConstructionRollback(() => {
+          const next: ReadonlySet<Node> = withConstructionRollback(() => {
             const frag = (
               parent.ownerDocument ?? document
             ).createDocumentFragment();
             try {
               untrack(() => appendChild(frag, pick(k)));
-              const added = [...frag.childNodes];
+              const added = new Set<Node>(frag.childNodes);
               parent.insertBefore(frag, anchor);
               return added;
             } catch (error) {
@@ -538,7 +545,7 @@ function dynamic(
             }
           });
           currentKey = k;
-          removeNodes(mounted.filter((node) => !next.includes(node)));
+          removeNodes(mounted.filter((node) => !next.has(node)));
         },
         "dom.dynamic",
         slotTarget(anchor),
@@ -673,12 +680,20 @@ function applyProps(
       applyStyleProp(node, value as StyleProp);
       continue;
     }
-    if (name[0] === "o" || name[0] === "O") {
+    if (
+      name.length >= 2 &&
+      (name.charCodeAt(0) | 32) === 111 &&
+      (name.charCodeAt(1) | 32) === 110
+    ) {
       const lower = name.toLowerCase();
-      if (name === "ontap" || name === "onTap" || lower === "ondoublepress") {
+      if (lower === "ontap" || lower === "ondoublepress") {
         throw new TypeError("Install tap behavior from loom/events.");
       }
-      if (name.startsWith("on") && typeof value === "function") {
+      if (
+        name.charCodeAt(0) === 111 &&
+        name.charCodeAt(1) === 110 &&
+        typeof value === "function"
+      ) {
         if (lower === "onmount") onMount(node, value as (node: Node) => void);
         else if (lower === "onunmount") own(node, value as Stop);
         else {
@@ -691,7 +706,10 @@ function applyProps(
         continue;
       }
     }
-    if (isFormControlProperty(node, name)) {
+    if (
+      (name === "value" || name === "checked" || name === "selected") &&
+      isFormControlProperty(node, name)
+    ) {
       if (typeof value === "function") {
         ownEffect(
           node,
@@ -874,19 +892,19 @@ type FormControlElement = Element & {
 
 function isFormControlProperty(
   node: Element,
-  name: string,
-): name is FormControlProperty {
-  if (
-    (name !== "checked" && name !== "selected" && name !== "value") ||
-    node.namespaceURI !== "http://www.w3.org/1999/xhtml"
-  )
-    return false;
+  name: FormControlProperty,
+): boolean {
+  if (node.namespaceURI !== "http://www.w3.org/1999/xhtml") return false;
   const tag = node.localName;
   return name === "checked"
     ? tag === "input"
     : name === "selected"
       ? tag === "option"
-      : /^(?:button|input|option|select|textarea)$/.test(tag);
+      : tag === "input" ||
+        tag === "option" ||
+        tag === "select" ||
+        tag === "textarea" ||
+        tag === "button";
 }
 
 function setFormControlProperty(

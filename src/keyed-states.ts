@@ -40,27 +40,46 @@ export function keyedStates<Schema extends object = never>(
   };
   return {
     factory,
-    value: (key, initial) =>
-      factory(key, () =>
-        state(
-          initial,
-          options?.label
-            ? { ...options, label: `${options.label}.${key}` }
-            : options,
-        ),
-      ),
+    value<K extends Key>(
+      key: K,
+      initial: NoInfer<Schema[K]>,
+    ): State<Schema[K]> {
+      let found = cells.get(key);
+      if (!found) {
+        found = untrack(() =>
+          state(
+            initial,
+            options?.label
+              ? { ...options, label: `${options.label}.${key}` }
+              : options,
+          ),
+        ) as State<unknown>;
+        cells.set(key, found);
+      }
+      return found as State<Schema[K]>;
+    },
     prune(match) {
-      const test =
-        typeof match === "string"
-          ? (key: Key): boolean => key.includes(match)
-          : match;
-      let count = 0;
-      for (const key of cells.keys())
-        if (untrack(() => test(key))) {
-          cells.delete(key);
-          count++;
+      if (cells.size === 0) return 0;
+      if (typeof match === "string") {
+        let count = 0;
+        for (const key of cells.keys()) {
+          if (key.includes(match)) {
+            cells.delete(key);
+            count++;
+          }
         }
-      return count;
+        return count;
+      }
+      return untrack(() => {
+        let count = 0;
+        for (const key of cells.keys()) {
+          if (match(key)) {
+            cells.delete(key);
+            count++;
+          }
+        }
+        return count;
+      });
     },
     has: (key) => cells.has(key),
   };

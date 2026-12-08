@@ -35,7 +35,8 @@ export function observerPool<
   };
   const observer = create((entries) => {
     untrack(() => {
-      for (const entry of entries) {
+      for (let i = 0; i < entries.length; i++) {
+        const entry = entries[i] as Entry;
         const reg = watched.get(entry.target);
         if (typeof reg === "function") reg(entry);
         else if (reg) for (const fn of [...reg]) if (reg.has(fn)) fn(entry);

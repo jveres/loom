@@ -18,26 +18,36 @@ export class TransactionContractError extends Error {
 }
 
 export function storeNames<N extends string>(stores: readonly N[]): N[] {
-  if (
-    !Array.isArray(stores) ||
-    stores.length === 0 ||
-    stores.some((name) => typeof name !== "string")
-  )
+  if (!Array.isArray(stores) || stores.length === 0)
     throw new TypeError("Declare a nonempty array of store names");
+  if (stores.length === 1) {
+    const only = stores[0];
+    if (typeof only !== "string")
+      throw new TypeError("Declare a nonempty array of store names");
+    return [only as N];
+  }
+  for (let i = 0; i < stores.length; i++) {
+    if (typeof stores[i] !== "string")
+      throw new TypeError("Declare a nonempty array of store names");
+  }
   return [...new Set(stores)];
 }
 
-function key(value: DbKey, parents = new Set<unknown>()): IDBValidKey {
+function key(value: DbKey, parents?: Set<unknown>): IDBValidKey {
   if (
     typeof value === "string" ||
     (typeof value === "number" && Number.isFinite(value))
   )
     return value;
-  if (!Array.isArray(value) || parents.has(value))
+  if (!Array.isArray(value) || parents?.has(value))
     throw new TypeError("Expected a finite number, string, or compound key");
-  parents.add(value);
-  const result = Array.from(value, (part) => key(part, parents));
-  parents.delete(value);
+  const seen = parents ?? new Set<unknown>();
+  seen.add(value);
+  const result = new Array<IDBValidKey>(value.length);
+  for (let i = 0; i < value.length; i++) {
+    result[i] = key(value[i] as DbKey, seen);
+  }
+  seen.delete(value);
   return result;
 }
 

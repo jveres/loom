@@ -16,14 +16,14 @@ import { nodeDocument, observeDocumentTree } from "./document-observer.js";
 
 // Signal cache: one pooled signal per node, so N readers share one registry entry. WeakMap — a
 // forgotten node drops its signal with it.
-const signals = new WeakMap<Node, Read<boolean>>();
+const signals = /* @__PURE__ */ new WeakMap<Node, Read<boolean>>();
 interface DocumentPool {
   readonly document: Document;
   readonly watched: Map<Node, (value: boolean) => void>;
   observer: MutationObserver | null;
 }
 
-const pools = new WeakMap<Document, DocumentPool>();
+const pools = /* @__PURE__ */ new WeakMap<Document, DocumentPool>();
 
 function poolFor(document: Document): DocumentPool {
   const found = pools.get(document);
@@ -39,7 +39,9 @@ function poolFor(document: Document): DocumentPool {
 
 function observerFor(pool: DocumentPool): MutationObserver {
   pool.observer ??= observeDocumentTree(pool.document, () => {
-    for (const [node, set] of pool.watched) set(node.isConnected);
+    pool.watched.forEach((set, node) => {
+      set(node.isConnected);
+    });
   });
   return pool.observer;
 }

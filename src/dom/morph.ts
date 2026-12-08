@@ -50,29 +50,65 @@ function shouldSkip(el: Element, skip: MorphOptions["skip"]): boolean {
       : skip(el);
 }
 
+function hasDirectSkippedChild(
+  parent: Element,
+  skip: NonNullable<MorphOptions["skip"]>,
+): boolean {
+  for (
+    let child = parent.firstElementChild;
+    child;
+    child = child.nextElementSibling
+  ) {
+    if (shouldSkip(child, skip)) return true;
+  }
+  return false;
+}
+
 export function morph(
   from: Element,
   to: Element,
   options: MorphOptions = EMPTY_OPTIONS,
 ): Element {
   if (from === to || shouldSkip(from, options.skip)) return from;
-  if (from.tagName !== to.tagName) {
+  const tag = from.tagName;
+  if (tag !== to.tagName) {
     from.replaceWith(to);
     return to;
   }
-  syncAttributes(from, to);
-  syncFormState(from, to);
-  if (options.key === undefined && options.skip === undefined) {
-    morphPositionalChildren(from, to);
-  } else {
-    reconcileChildren(from, to.childNodes, options);
-  }
+  morphMatchedElement(from, to, tag, options);
   return from;
 }
 
-function syncMatched(live: Node, next: Node, options?: MorphOptions): void {
+function morphMatchedElement(
+  from: Element,
+  to: Element,
+  tag: string,
+  options: MorphOptions,
+): void {
+  syncAttributes(from, to);
+  syncFormState(from, to, tag);
+  const skip = options.skip;
+  if (
+    options.key === undefined &&
+    (skip === undefined ||
+      (!hasDirectSkippedChild(from, skip) && !hasDirectSkippedChild(to, skip)))
+  ) {
+    morphPositionalChildren(from, to, options);
+  } else {
+    reconcileChildren(from, to.childNodes, options);
+  }
+}
+
+function syncMatched(
+  live: Node,
+  next: Node,
+  options: MorphOptions = EMPTY_OPTIONS,
+): void {
   if (live.nodeType === 1) morph(live as Element, next as Element, options);
-  else if (live.nodeValue !== next.nodeValue) live.nodeValue = next.nodeValue;
+  else {
+    const val = next.nodeValue;
+    if (live.nodeValue !== val) live.nodeValue = val;
+  }
 }
 
 function sameShape(a: Node, b: Node): boolean {
@@ -82,17 +118,34 @@ function sameShape(a: Node, b: Node): boolean {
   );
 }
 
-// Zero-allocation positional walk when neither `key` nor `skip` is active.
-function morphPositionalChildren(from: Element, to: Element): void {
+// Zero-allocation positional walk when neither `key` nor direct `skip` children are present.
+function morphPositionalChildren(
+  from: Element,
+  to: Element,
+  options: MorphOptions,
+): void {
   let cur = from.firstChild;
   for (let next = to.firstChild, after: ChildNode | null; next; next = after) {
     after = next.nextSibling;
-    if (cur && sameShape(cur, next)) {
-      syncMatched(cur, next);
-      cur = cur.nextSibling;
-    } else {
-      from.insertBefore(next, cur);
+    if (cur) {
+      const curType = cur.nodeType;
+      if (curType === next.nodeType) {
+        if (curType === 1) {
+          const tag = (cur as Element).tagName;
+          if (tag === (next as Element).tagName) {
+            morphMatchedElement(cur as Element, next as Element, tag, options);
+            cur = cur.nextSibling;
+            continue;
+          }
+        } else {
+          const val = next.nodeValue;
+          if (cur.nodeValue !== val) cur.nodeValue = val;
+          cur = cur.nextSibling;
+          continue;
+        }
+      }
     }
+    from.insertBefore(next, cur);
   }
   while (cur) {
     const after = cur.nextSibling;
@@ -102,17 +155,37 @@ function morphPositionalChildren(from: Element, to: Element): void {
 }
 
 function syncAttributes(from: Element, to: Element): void {
-  if (!from.hasAttributes() && !to.hasAttributes()) return;
-  // Backwards index walk is removal-safe on the live NamedNodeMap — no snapshot allocations.
-  const fromAttrs = from.attributes;
-  for (let i = fromAttrs.length - 1; i >= 0; i--) {
-    const { name } = fromAttrs[i] as Attr;
-    if (!to.hasAttribute(name)) from.removeAttribute(name);
+  const hasFrom = from.hasAttributes();
+  const hasTo = to.hasAttributes();
+  if (!hasFrom && !hasTo) return;
+  if (!hasTo) {
+    const fromAttrs = from.attributes;
+    for (let i = fromAttrs.length - 1; i >= 0; i--) {
+      from.removeAttribute((fromAttrs[i] as Attr).name);
+    }
+    return;
   }
   const toAttrs = to.attributes;
+  if (!hasFrom) {
+    for (let i = 0; i < toAttrs.length; i++) {
+      const attr = toAttrs[i] as Attr;
+      from.setAttribute(attr.name, attr.value);
+    }
+    return;
+  }
+  let kept = 0;
   for (let i = 0; i < toAttrs.length; i++) {
     const { name, value } = toAttrs[i] as Attr;
-    if (from.getAttribute(name) !== value) from.setAttribute(name, value);
+    const cur = from.getAttribute(name);
+    if (cur !== null) kept++;
+    if (cur !== value) from.setAttribute(name, value);
+  }
+  const fromAttrs = from.attributes;
+  if (kept !== fromAttrs.length) {
+    for (let i = fromAttrs.length - 1; i >= 0; i--) {
+      const { name } = fromAttrs[i] as Attr;
+      if (!to.hasAttribute(name)) from.removeAttribute(name);
+    }
   }
 }
 
@@ -123,17 +196,15 @@ function syncAttributes(from: Element, to: Element): void {
 // to its sibling. Selects are synced per-option (the `selected` property, as
 // each option is morphed) rather than via `.value`, which cannot express a
 // multi-select and cannot pick options that only exist in the new tree.
-function syncFormState(from: Element, to: Element): void {
+function syncFormState(from: Element, to: Element, name: string): void {
   // Almost every element is none of these — one string compare bails before the
   // activeElement read. REALM-BLIND by design: `instanceof HTMLInputElement`
   // binds to ONE realm's constructors, and a morph may patch a document from
-  // another realm (an editor shell morphing its canvas iframe) — the nodeName
+  // another realm (an editor shell morphing its canvas iframe) — the tagName
   // pair already proves the shape, so the narrowing is a cast, never a brand
   // check.
-  const name = from.nodeName;
   if (
     (name !== "INPUT" && name !== "TEXTAREA" && name !== "OPTION") ||
-    to.nodeName !== name ||
     from.ownerDocument.activeElement === from
   )
     return;
@@ -231,23 +302,24 @@ function reconcileChildren(
   const oldNodes = Array.from(from.childNodes);
   const keyed = options.key && new Map<string, Element>();
   const reserved = new Set<Node>(retained);
-  if (keyed) {
-    for (const node of oldNodes) {
-      const key = keyOf(node, options);
-      if (key !== null) {
-        if (keyed.has(key)) dupMorphKey(key);
-        keyed.set(key, node as Element);
-        reserved.add(node);
-      }
-    }
-  }
-
   let skippedNodes: Set<Node> | null = null;
   const unkeyedSkipped: Element[] = [];
   const skip = options.skip;
-  if (skip !== undefined) {
+  if (keyed || skip !== undefined) {
     for (const node of oldNodes) {
-      if (node.nodeType === 1 && shouldSkip(node as Element, skip)) {
+      if (keyed) {
+        const key = keyOf(node, options);
+        if (key !== null) {
+          if (keyed.has(key)) dupMorphKey(key);
+          keyed.set(key, node as Element);
+          reserved.add(node);
+        }
+      }
+      if (
+        skip !== undefined &&
+        node.nodeType === 1 &&
+        shouldSkip(node as Element, skip)
+      ) {
         skippedNodes ??= new Set();
         skippedNodes.add(node);
         if (!reserved.has(node)) unkeyedSkipped.push(node as Element);

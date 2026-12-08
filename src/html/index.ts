@@ -23,16 +23,19 @@ export type HtmlChild =
   | undefined
   | readonly HtmlChild[];
 
-function htmlToString(this: { readonly value: string }): string {
-  return this.value;
+function HtmlBox(this: { value: string }, value: string): void {
+  this.value = value;
 }
+const htmlProto = {
+  [htmlMarker]: true,
+  toString(this: { value: string }): string {
+    return this.value;
+  },
+};
+HtmlBox.prototype = htmlProto;
 
 export function unsafeHtml(value: string): Html {
-  return {
-    [htmlMarker]: true,
-    value,
-    toString: htmlToString,
-  } as unknown as Html;
+  return new (HtmlBox as unknown as new (v: string) => Html)(value);
 }
 
 export function html(
@@ -48,26 +51,30 @@ export function html(
 
 export function renderToString(value: HtmlChild): string {
   if (typeof value === "string") return escapeText(value);
+  if (typeof value === "number") return `${value}`;
   if (value == null || typeof value === "boolean") return "";
-  if (Array.isArray(value)) {
-    let out = "";
-    for (let i = 0; i < value.length; i++) out += renderToString(value[i]);
-    return out;
+  if (typeof value === "object") {
+    if (
+      Object.getPrototypeOf(value) === htmlProto &&
+      typeof (value as Html).value === "string"
+    ) {
+      return (value as Html).value;
+    }
+    if (Array.isArray(value)) {
+      let out = "";
+      for (let i = 0; i < value.length; i++) out += renderToString(value[i]);
+      return out;
+    }
   }
-  return isHtml(value) ? value.value : escapeText(`${value}`);
+  return escapeText(`${value}`);
 }
 
 export function isHtml(value: unknown): value is Html {
-  const candidate = value as
-    | (Partial<Html> & { readonly [htmlMarker]?: unknown })
-    | null;
-  return !!(
-    candidate &&
-    typeof candidate === "object" &&
-    candidate[htmlMarker] === true &&
-    typeof candidate.value === "string" &&
-    typeof candidate.toString === "function" &&
-    Object.hasOwn(candidate, htmlMarker)
+  return (
+    typeof value === "object" &&
+    value !== null &&
+    Object.getPrototypeOf(value) === htmlProto &&
+    typeof (value as Html).value === "string"
   );
 }
 

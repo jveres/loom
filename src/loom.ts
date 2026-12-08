@@ -31,6 +31,9 @@ const Paused = 128;
 const Deferred = 256;
 const Computed = 512;
 const Source = 1024;
+const DeferredQueued = 2048;
+const HasRelease = 4096;
+const DirectPaused = 8192;
 
 export interface State<T> {
   (): T;
@@ -192,6 +195,7 @@ let activeScope: ScopeNode | undefined;
 const queued: Array<EffectNode | undefined> = [];
 const defaultMaxStale = 200; // ms, for a deferred effect that doesn't set its own
 let liveScopes = 0; // non-internal scopes alive now (for inspectResources; off the reactive path)
+let liveScopeResources = 0;
 let onError: ErrorHandler | undefined;
 // The inspection subsystem's seam. core/inspect.ts installs these when it is loaded (any import
 // of loom/observe); until then every hook site is an undefined-check no-op and none of the
@@ -254,11 +258,23 @@ const { link, unlink, propagate, checkDirty, shallowPropagate } =
     },
     notify(node) {
       // Paused effects stay dirty and catch up on resume.
-      if (node.flags & Paused) return;
-      enqueueEffect(node as EffectNode);
+      const flags = node.flags;
+      if (!(flags & (Paused | Deferred))) {
+        if (node.subs === undefined) {
+          queued[queuedLength++] = node as EffectNode;
+          node.flags = flags & ~Watching;
+        } else {
+          queueEffect(node as EffectNode);
+        }
+      } else if (!(flags & Paused)) {
+        (deferredLane.enqueue as (node: EffectNode) => void)(
+          node as EffectNode,
+        );
+      }
     },
     unwatched(node) {
       const flags = node.flags;
+      if (flags === Mutable) return;
       if (flags & Computed) {
         if (node.depsTail !== undefined) {
           node.flags = Computed | Mutable | Dirty;
@@ -305,11 +321,12 @@ function createState<T>(
  * writing `undefined` through a `State<T | undefined>` is a WRITE, exactly like `state()` itself.
  */
 export function writable<T>(read: () => T, write: (next: T) => void): State<T> {
-  return ((...args: [] | [T]): T | undefined => {
-    if (args.length === 0) return read();
-    write(args[0]);
+  return function (next?: T): T | undefined {
+    // biome-ignore lint/complexity/noArguments: avoids rest-array allocation on bound/polymorphic calls.
+    if (arguments.length === 0) return read();
+    write(next as T);
     return undefined;
-  }) as State<T>;
+  } as State<T>;
 }
 
 /**
@@ -470,9 +487,8 @@ function startEffectNode(
       );
     }
     node.flags |= Deferred;
-    node.deferredQueued = false;
-    node.maxStale = options.maxStale ?? defaultMaxStale;
-    node.deferDeadline = 0;
+    if (options.maxStale !== undefined && options.maxStale !== defaultMaxStale)
+      node.maxStale = options.maxStale;
   }
   const meta = inspectHooks?.register(node, "effect", options);
   runtimeHooks?.create(meta);
@@ -483,22 +499,11 @@ function startEffectNode(
   }
   let result: unknown;
   try {
-    try {
-      runDepth++;
-      result = node.fn();
-    } finally {
-      runDepth--;
-      restoreActiveSub(previous);
-      node.flags &= ~RecursedCheck;
-    }
+    runDepth++;
+    result = node.fn();
+    finishRun(node, previous);
   } catch (error) {
-    if (onError === undefined) {
-      // The first run threw and there's no boundary: the caller never receives a disposer, so the
-      // deps read before the throw would retain this dead effect. Dispose it here, then surface.
-      stopEffect.call(node);
-      throw error;
-    }
-    reportEffectError(error, node);
+    handleStartEffectError(error, node, previous);
   }
   // Most effects return undefined. Keep that overwhelmingly common path to one branch instead of
   // paying promise/cleanup classification helpers after every run.
@@ -508,6 +513,18 @@ function startEffectNode(
   return node;
 }
 
+function handleStartEffectError(
+  error: unknown,
+  node: EffectNode,
+  previous: NodeBase | undefined,
+): void {
+  finishRun(node, previous);
+  if (onError === undefined) {
+    stopEffect.call(node);
+    throw error;
+  }
+  reportEffectError(error, node);
+}
 /** @internal Create a node-owned DOM effect without linking it to the currently running effect. */
 export function domEffect(
   fn: InternalEffectFn,
@@ -525,10 +542,14 @@ export function domEffect(
   if (activeScope === undefined) {
     return startEffectNode(fn, resolved, true);
   }
-  const scopeOptions = activeScope.options;
-  return withoutScope(() =>
-    startEffectNode(fn, resolved && mergeOptions(scopeOptions, resolved), true),
-  );
+  const previousScope = activeScope;
+  const merged = resolved && mergeOptions(previousScope.options, resolved);
+  activeScope = undefined;
+  try {
+    return startEffectNode(fn, merged, true);
+  } finally {
+    activeScope = previousScope;
+  }
 }
 
 /** @internal Stop a raw owner-bound DOM effect. */
@@ -612,7 +633,7 @@ export type { EffectNode };
 export function pauseEffectNode(node: EffectNode): void {
   if (node.flags === 0) return;
   node.directPausedCount = (node.directPausedCount ?? 0) + 1;
-  node.flags |= Paused;
+  node.flags |= Paused | DirectPaused;
 }
 
 /** @internal Resume one raw owner-bound effect. */
@@ -621,14 +642,21 @@ export function resumeEffectNode(node: EffectNode): void {
   const directPausedCount = node.directPausedCount ?? 0;
   if (directPausedCount > 0) {
     node.directPausedCount = directPausedCount - 1;
-    if (directPausedCount === 1 && !node.scope?.pausedCount) {
-      node.flags &= ~Paused;
+    if (directPausedCount === 1) {
+      node.flags &= node.scope?.pausedCount
+        ? ~DirectPaused
+        : ~(Paused | DirectPaused);
     }
   }
   if (!(node.flags & Paused) && (node.flags & (Dirty | Pending)) !== 0) {
     enqueueEffect(node);
     flushPendingAtTopLevel();
   }
+}
+
+function stopOwnedScopeResource(resource: OwnedScopeResource): void {
+  if (!resource.stopped && resource.owner !== undefined) liveScopeResources--;
+  stopScopeResource(resource);
 }
 
 // Register a resource with the ambient scope (pause/resume/stop ride the scope's lifecycle) and
@@ -641,47 +669,62 @@ export function registerScopeResource(resource: ScopeResource): Stop {
   owned.owner = owner;
   owned.ownerIndex = owner?.resources.length ?? -1;
   owned.stopped = false;
-  owner?.resources.push(owned);
-  return () => stopScopeResource(owned);
+  if (owner !== undefined) {
+    liveScopeResources++;
+    owner.resources.push(owned);
+  }
+  return () => stopOwnedScopeResource(owned);
 }
+
+const reindexScopeChild = (moved: ScopeNode, i: number): void => {
+  moved.childIndex = i;
+};
+const reindexScopeEffect = (moved: EffectNode, i: number): void => {
+  moved.scopeIndex = i;
+};
 
 function stopScope(node: ScopeNode): void {
   if (node.stopped) return;
   node.stopped = true;
   if (node.options?.internal !== true) liveScopes--;
-  const errors: unknown[] = [];
-  for (const child of node.children) {
+  let errors: unknown[] | undefined;
+  const children = node.children;
+  for (let i = 0; i < children.length; i++) {
     try {
-      stopScope(child);
+      stopScope(children[i] as ScopeNode);
     } catch (error) {
+      errors ??= [];
       errors.push(error);
     }
   }
-  node.children.length = 0;
-  for (const effectNode of node.effects) {
+  children.length = 0;
+  const effects = node.effects;
+  for (let i = 0; i < effects.length; i++) {
+    const effectNode = effects[i] as EffectNode;
     if (effectNode.flags === 0) continue;
     try {
       stopEffect.call(effectNode);
     } catch (error) {
+      errors ??= [];
       errors.push(error);
     }
   }
-  node.effects.length = 0;
-  for (const resource of node.resources) {
+  effects.length = 0;
+  const resources = node.resources;
+  for (let i = 0; i < resources.length; i++) {
     try {
-      stopScopeResource(resource);
+      stopOwnedScopeResource(resources[i] as OwnedScopeResource);
     } catch (error) {
+      errors ??= [];
       errors.push(error);
     }
   }
-  node.resources.length = 0;
+  resources.length = 0;
   const parent = node.parent;
   // When the parent is tearing us down it clears its own list, so only self-detach otherwise.
   // Swap-remove via childIndex (mirroring stopEffect's scope.effects handling) keeps each stop O(1).
   if (parent !== undefined && !parent.stopped) {
-    swapRemove(parent.children, node.childIndex, (moved, i) => {
-      moved.childIndex = i;
-    });
+    swapRemove(parent.children, node.childIndex, reindexScopeChild);
     node.childIndex = -1;
   }
   throwCollected(errors, "Multiple Loom scope cleanups failed.");
@@ -696,20 +739,51 @@ function pauseScope(node: ScopeNode): void {
   const newlySuspends = node.pausedCount === 0;
   node.paused = true;
   bumpPausedCount(node, 1);
-  if (newlySuspends) walkResources(node, pauseOwnedResource);
+  if (newlySuspends && liveScopeResources > 0)
+    walkResources(node, pauseOwnedResource);
+}
+
+function resumeAndQueueScope(node: ScopeNode): void {
+  const next = --node.pausedCount;
+  if (next === 0) {
+    const effects = node.effects;
+    for (let i = 0; i < effects.length; i++) {
+      const effectNode = effects[i] as EffectNode;
+      let flags = effectNode.flags;
+      if (flags === 0 || flags & DirectPaused) continue;
+      flags &= ~Paused;
+      effectNode.flags = flags;
+      if (flags & (Dirty | Pending)) enqueueEffect(effectNode);
+    }
+  }
+  const children = node.children;
+  for (let i = 0; i < children.length; i++) {
+    resumeAndQueueScope(children[i] as ScopeNode);
+  }
 }
 
 function resumeScope(node: ScopeNode): void {
   if (!node.paused || node.stopped) return;
   node.paused = false;
+  if (
+    node.pausedCount === 1 &&
+    liveScopeResources === 0 &&
+    deferredLane.scheduler === undefined
+  ) {
+    resumeAndQueueScope(node);
+    flushPendingAtTopLevel();
+    return;
+  }
   bumpPausedCount(node, -1);
   // If an ancestor is still paused, the chain stays suspended — do nothing yet.
   if (node.pausedCount > 0) return;
   let errors: unknown[] | undefined;
-  try {
-    walkResources(node, resumeOwnedResource);
-  } catch (error) {
-    errors = [error];
+  if (liveScopeResources > 0) {
+    try {
+      walkResources(node, resumeOwnedResource);
+    } catch (error) {
+      errors = [error];
+    }
   }
   // A broken resource must not strand dirty effects after the scope itself became active again.
   try {
@@ -726,7 +800,9 @@ function resumeScope(node: ScopeNode): void {
 // children stay deferred. The caller flushes the queued effects.
 function flushScope(node: ScopeNode): void {
   if (node.pausedCount > 0) return;
-  for (const effectNode of node.effects.slice()) {
+  for (const effectNode of deferredLane.scheduler
+    ? node.effects.slice()
+    : node.effects) {
     const flags = effectNode.flags;
     if (!(flags & Paused) && (flags & (Dirty | Pending)) !== 0)
       enqueueEffect(effectNode);
@@ -786,16 +862,16 @@ export function poll<T>(
   return Object.assign((): T => signal(), { stop });
 }
 
-let stateNodeSymbol: symbol | undefined;
+const stateNodeSymbol = /* @__PURE__ */ Symbol();
 type TaggedState<T> = State<T> &
   Record<symbol, StateNode<T> | null | undefined>;
+let sharedWatcher: NodeBase | undefined;
 
-function resolveDirectState<T>(source: State<T>): StateNode<T> | null {
-  stateNodeSymbol ??= Symbol();
-  const sym = stateNodeSymbol;
-  const cached = (source as TaggedState<T>)[sym];
-  if (cached !== undefined) return cached;
-  const sub = createWatcherNode();
+function probeDirectState<T>(source: State<T>): StateNode<T> | null {
+  let sub = sharedWatcher;
+  if (sub !== undefined) sharedWatcher = undefined;
+  else sub = createWatcherNode();
+  sub.flags = Watching;
   const previous = setActiveSub(sub);
   let direct: StateNode<T> | null = null;
   try {
@@ -812,8 +888,21 @@ function resolveDirectState<T>(source: State<T>): StateNode<T> | null {
     restoreActiveSub(previous);
     sub.flags = 0;
     disposeDeps(sub);
+    sharedWatcher = sub;
   }
-  if (Object.isExtensible(source)) (source as TaggedState<T>)[sym] = direct;
+  return direct;
+}
+
+function resolveDirectState<T>(
+  source: State<T>,
+  cache = true,
+): StateNode<T> | null {
+  const cached = (source as TaggedState<T>)[stateNodeSymbol];
+  if (cached !== undefined) return cached;
+  const direct = probeDirectState(source);
+  if ((cache || direct?.subs !== undefined) && Object.isExtensible(source)) {
+    (source as TaggedState<T>)[stateNodeSymbol] = direct;
+  }
   return direct;
 }
 
@@ -840,19 +929,20 @@ function notifyStateNode<T>(node: StateNode<T>): void {
 
 /** Internal cold-path query for plain state cells; does not subscribe the caller. */
 export function hasStateSubscribers<T>(source: State<T>): boolean {
-  return resolveDirectState(source)?.subs !== undefined;
+  return resolveDirectState(source, false)?.subs !== undefined;
 }
 
 export function trigger<T>(source: State<T>): void {
-  let direct =
-    stateNodeSymbol !== undefined
-      ? (source as TaggedState<T>)[stateNodeSymbol]
-      : undefined;
+  let direct = (source as TaggedState<T>)[stateNodeSymbol];
   if (direct === undefined) direct = resolveDirectState(source);
   if (direct !== null) {
     notifyStateNode(direct);
     return;
   }
+  triggerFallback(source);
+}
+
+function triggerFallback<T>(source: State<T>): void {
   const sub = createWatcherNode();
   const previous = setActiveSub(sub);
   try {
@@ -885,7 +975,7 @@ export function untrack<T>(fn: () => T): T {
   }
 }
 // Platform helpers can suppress tracking without importing the reactive engine.
-installUntrack(untrack);
+installUntrack(untrack, () => activeSub !== undefined || inspectRequested);
 
 /**
  * Functional read-modify-write: `update(count, n => n + 1)`. The read is **untracked** — inside an
@@ -934,8 +1024,7 @@ export function mutate<T extends object>(
   source: State<T>,
   fn: (value: T) => void,
 ): void {
-  const sym = stateNodeSymbol;
-  let direct = sym !== undefined ? (source as TaggedState<T>)[sym] : undefined;
+  let direct = (source as TaggedState<T>)[stateNodeSymbol];
   if (direct === undefined) direct = resolveDirectState(source);
   if (direct !== null) {
     if (direct.flags & Dirty) commitState(direct);
@@ -944,8 +1033,15 @@ export function mutate<T extends object>(
     notifyStateNode(direct);
     return;
   }
+  mutateFallback(source, fn);
+}
+
+function mutateFallback<T extends object>(
+  source: State<T>,
+  fn: (value: T) => void,
+): void {
   fn(source());
-  trigger(source);
+  triggerFallback(source);
 }
 
 export function props<T extends object>(
@@ -1040,11 +1136,11 @@ function propOptions(
 
 function createStateNode<T>(initial: T): StateNode<T> {
   return nodeShape<StateNode<T>>({
-    currentValue: initial,
-    pendingValue: initial,
+    flags: Mutable,
     subs: undefined,
     subsTail: undefined,
-    flags: Mutable,
+    currentValue: initial,
+    pendingValue: initial,
   });
 }
 
@@ -1053,15 +1149,15 @@ function createSourceNode<T>(
   initial: T,
 ): SourceNode<T> {
   return nodeShape<SourceNode<T>>({
+    flags: Mutable | Source,
+    subs: undefined,
+    subsTail: undefined,
     currentValue: initial,
     pendingValue: initial,
     connect,
     disconnect: undefined,
     active: false,
     generation: 0,
-    subs: undefined,
-    subsTail: undefined,
-    flags: Mutable | Source,
   });
 }
 
@@ -1069,35 +1165,35 @@ function createComputedNode<T>(
   getter: (previousValue?: T) => T,
 ): ComputedNode<T> {
   return nodeShape<ComputedNode<T>>({
-    value: undefined,
+    flags: Computed,
     subs: undefined,
     subsTail: undefined,
     deps: undefined,
     depsTail: undefined,
-    flags: Computed,
+    value: undefined,
     getter,
   });
 }
 
 function createEffectNode(fn: InternalEffectFn): EffectNode {
   return nodeShape<EffectNode>({
-    fn,
-    cleanup: undefined,
+    flags: Watching | RecursedCheck,
     subs: undefined,
     subsTail: undefined,
     deps: undefined,
     depsTail: undefined,
+    fn,
+    cleanup: undefined,
     scope: undefined,
     scopeIndex: -1,
-    flags: Watching | RecursedCheck,
   });
 }
 
 function createWatcherNode(): NodeBase {
   return nodeShape<NodeBase>({
+    flags: Watching,
     deps: undefined,
     depsTail: undefined,
-    flags: Watching,
   });
 }
 
@@ -1115,14 +1211,16 @@ function setActiveSub(sub: NodeBase | undefined): NodeBase | undefined {
   return previous;
 }
 function restoreActiveSub(previous: NodeBase | undefined): void {
-  activeSub = previous?.flags ? previous : undefined;
+  activeSub =
+    previous !== undefined && previous.flags !== 0 ? previous : undefined;
 }
 
-function stateOper<T>(this: StateNode<T>, ...value: [] | [T]): T | undefined {
+function stateOper<T>(this: StateNode<T>, value?: T): T | undefined {
   // Keep the accessor small enough for V8 to inline at read sites: observation hooks and the
   // read-side commit live out of line; only the unobserved write fast path stays here.
-  if (value.length) {
-    const next = value[0] as T;
+  // biome-ignore lint/complexity/noArguments: avoids rest-array allocation on polymorphic bound state calls.
+  if (arguments.length !== 0) {
+    const next = value as T;
     const previous = this.pendingValue;
     if (previous !== next) {
       this.pendingValue = next;
@@ -1144,7 +1242,10 @@ function stateOper<T>(this: StateNode<T>, ...value: [] | [T]): T | undefined {
   }
   if (this.flags & Dirty) commitState(this);
   const sub = activeSub;
-  if (sub !== undefined) trackRead(this, sub);
+  if (sub !== undefined) {
+    link(this, sub, cycle);
+    if (runtimeHooks !== undefined) runtimeHooks.read(this, sub);
+  }
   return this.currentValue;
 }
 
@@ -1218,7 +1319,10 @@ function computedOper<T>(this: ComputedNode<T>): T {
     evaluateComputed(this);
   }
   const sub = activeSub;
-  if (sub !== undefined) trackRead(this, sub);
+  if (sub !== undefined) {
+    link(this, sub, cycle);
+    if (runtimeHooks !== undefined) runtimeHooks.read(this, sub);
+  }
   // Subscribe before throwing so a handled failure can recover, and an
   // unhandled initial effect can release the computed's dependencies.
   if (this.failure !== undefined) throw this.failure.error;
@@ -1239,6 +1343,17 @@ function evaluateComputed<T>(node: ComputedNode<T>): void {
   }
 }
 
+function finishComputed(
+  node: ComputedNode<unknown>,
+  previous: NodeBase | undefined,
+): void {
+  restoreActiveSub(previous);
+  node.flags &= ~RecursedCheck;
+  const tail = node.depsTail;
+  if ((tail !== undefined ? tail.nextDep : node.deps) !== undefined)
+    purgeDeps(node);
+}
+
 function updateComputed<T>(node: ComputedNode<T>): boolean {
   if (node.flags & HasChildEffect) disposeDeps(node, true);
   node.depsTail = undefined;
@@ -1251,17 +1366,15 @@ function updateComputed<T>(node: ComputedNode<T>): boolean {
     node.value = newValue;
     const changed = node.failure !== undefined || oldValue !== newValue;
     if (node.failure !== undefined) node.failure = undefined;
+    finishComputed(node as ComputedNode<unknown>, previous);
     if (changed) runtimeHooks?.compute(node as ComputedNode<unknown>);
     return changed;
   } catch (error) {
     node.failure = { error };
     // Let dependency checking finish normally. Consumers throw on read inside
     // their effect boundary; subsequent writes can invalidate this node again.
+    finishComputed(node as ComputedNode<unknown>, previous);
     return true;
-  } finally {
-    restoreActiveSub(previous);
-    node.flags &= ~RecursedCheck;
-    purgeDeps(node);
   }
 }
 
@@ -1291,6 +1404,23 @@ function queueEffect(effect: EffectNode): void {
   }
 }
 
+function finishRun(node: NodeBase, previous: NodeBase | undefined): void {
+  runDepth--;
+  restoreActiveSub(previous);
+  node.flags &= ~RecursedCheck;
+}
+
+function finishAbortedRun(
+  error: unknown,
+  node: EffectNode,
+  previous: NodeBase | undefined,
+): void {
+  finishRun(node, previous);
+  if (node.flags === 0) disposeDeps(node);
+  else purgeDeps(node);
+  reportEffectError(error, node);
+}
+
 function runEffect(node: EffectNode): boolean {
   // Keep the common run path small enough for V8 to inline into flush(); cleanups, errors,
   // returned values, and observation are handled out of line.
@@ -1302,27 +1432,36 @@ function runEffect(node: EffectNode): boolean {
     (flags & Pending && checkDirty(node.deps as Link, node))
   ) {
     if (flags & HasChildEffect) disposeDeps(node, true);
-    if (node.cleanup && !cleanupBeforeRun(node)) return false;
+    if (node.cleanup !== undefined && !cleanupBeforeRun(node)) return false;
     node.depsTail = undefined;
-    node.flags = (node.flags & (Paused | Deferred)) | Watching | RecursedCheck;
-    const previous = setActiveSub(node);
+    node.flags =
+      (flags &
+        (Paused | Deferred | DeferredQueued | DirectPaused | HasRelease)) |
+      Watching |
+      RecursedCheck;
+    const previous = activeSub;
+    activeSub = node;
     let result: unknown;
     try {
-      try {
-        cycle++;
-        runDepth++;
-        result = node.fn();
-      } finally {
-        runDepth--;
-        restoreActiveSub(previous);
-        node.flags &= ~RecursedCheck;
-        // stop() can run midway through this callback; detach any reads made after that terminal
-        // transition instead of letting them resurrect the dead subscriber.
-        if (node.flags === 0) disposeDeps(node);
-        else purgeDeps(node);
-      }
+      cycle++;
+      runDepth++;
+      result = node.fn();
     } catch (error) {
-      reportEffectError(error, node);
+      finishAbortedRun(error, node, previous);
+      return runtimeHooks === undefined && inspectHooks === undefined
+        ? true
+        : observeEffectRun(node);
+    }
+    runDepth--;
+    activeSub =
+      previous !== undefined && previous.flags !== 0 ? previous : undefined;
+    const postFlags = node.flags & ~RecursedCheck;
+    node.flags = postFlags;
+    if (postFlags === 0) disposeDeps(node);
+    else {
+      const tail = node.depsTail as Link | undefined;
+      if ((tail !== undefined ? tail.nextDep : node.deps) !== undefined)
+        purgeDeps(node);
     }
     if (result !== undefined) settleEffectResult(node, result);
     if (runtimeHooks === undefined && inspectHooks === undefined) return true;
@@ -1342,7 +1481,10 @@ function cleanupBeforeRun(node: EffectNode): boolean {
     // the old dependency set armed so a later write gets another chance to run the effect.
     // A cleanup that stopped its own effect remains terminal.
     if (node.flags !== 0)
-      node.flags = (node.flags & (Paused | Deferred)) | Watching;
+      node.flags =
+        (node.flags &
+          (Paused | Deferred | DeferredQueued | DirectPaused | HasRelease)) |
+        Watching;
     reportEffectError(error, node);
   }
   return node.flags !== 0;
@@ -1386,13 +1528,29 @@ function flushPendingAtTopLevel(): void {
   if (runDepth === 0) flushPending();
 }
 
-function flush(): void {
-  // Writes from an effect append to this same queue. The active drain will reach them; recursively
-  // entering flush here turns a long but valid cascade into call-stack depth.
-  if (flushing) return;
-  flushing = true;
-  const hooks = runtimeHooks;
-  const start = hooks?.beginFlush();
+function abortFlush(
+  error: unknown,
+  hooks: RuntimeHooks | undefined,
+  start: number | undefined,
+  appBatchSize: number,
+): never {
+  while (notifyIndex < queuedLength) {
+    const node = queued[notifyIndex] as EffectNode;
+    queued[notifyIndex++] = undefined;
+    if (node.flags !== 0) node.flags |= Watching | Recursed;
+  }
+  notifyIndex = 0;
+  queuedLength = 0;
+  if (queued.length > 4096) queued.length = 0;
+  flushing = false;
+  if (appBatchSize > 0 && start !== undefined && hooks !== undefined) {
+    hooks.endFlush(appBatchSize, start);
+  }
+  throw error;
+}
+
+function flushWithHooks(hooks: RuntimeHooks): void {
+  const start = hooks.beginFlush();
   let appBatchSize = 0;
   try {
     while (notifyIndex < queuedLength) {
@@ -1400,63 +1558,88 @@ function flush(): void {
       queued[notifyIndex++] = undefined;
       if (runEffect(node) && start !== undefined) appBatchSize++;
     }
-  } finally {
+  } catch (error) {
+    abortFlush(error, hooks, start, appBatchSize);
+  }
+  notifyIndex = 0;
+  queuedLength = 0;
+  if (queued.length > 4096) queued.length = 0;
+  flushing = false;
+  if (appBatchSize > 0 && start !== undefined) {
+    hooks.endFlush(appBatchSize, start);
+  }
+}
+
+function flush(): void {
+  if (flushing) return;
+  flushing = true;
+  const hooks = runtimeHooks;
+  if (hooks !== undefined) {
+    flushWithHooks(hooks);
+    return;
+  }
+  try {
     while (notifyIndex < queuedLength) {
       const node = queued[notifyIndex] as EffectNode;
       queued[notifyIndex++] = undefined;
-      if (node.flags !== 0) node.flags |= Watching | Recursed;
+      runEffect(node);
     }
-    notifyIndex = 0;
-    queuedLength = 0;
-    // Keep the backing store for ordinary batches; release only unusually large burst capacity.
-    if (queued.length > 4096) queued.length = 0;
-    flushing = false;
-    if (appBatchSize > 0 && start !== undefined) {
-      hooks?.endFlush(appBatchSize, start);
-    }
+  } catch (error) {
+    abortFlush(error, undefined, undefined, 0);
   }
+  notifyIndex = 0;
+  queuedLength = 0;
+  if (queued.length > 4096) queued.length = 0;
+  flushing = false;
+}
+
+function stopEffectCleanup(node: EffectNode): void {
+  let failed = false;
+  let cleanupError: unknown;
+  try {
+    runCleanup(node);
+  } catch (error) {
+    failed = true;
+    cleanupError = error;
+  }
+  if (inspectHooks !== undefined && node.meta !== undefined) {
+    node.meta.disposed = true;
+    inspectHooks.unregister(node.meta.id);
+  }
+  if (runtimeHooks !== undefined) runtimeHooks.dispose(node);
+  if (failed) reportEffectError(cleanupError, node);
 }
 
 function stopEffect(this: EffectNode): void {
   const flags = this.flags;
   if (flags === 0) return;
   if (activeSub === this) activeSub = undefined;
-  this.flags = 0; // drainDeferred skips flags===0, including a node still in its queue
-  const release = this.releaseOwnership;
-  if (release !== undefined) {
+  this.flags = 0;
+  if (flags & HasRelease) {
+    const release = this.releaseOwnership;
     this.releaseOwnership = undefined;
-    release();
+    release?.();
   }
-  if (flags & Deferred) this.deferredQueued = false;
   const owner = this.scope;
   if (owner !== undefined && !owner.stopped) {
     // Swap-remove from scope.effects so a long-lived scope doesn't retain dead effects. Skipped while
     // the scope itself is stopping (stopScope iterates effects then clears the array wholesale).
-    swapRemove(owner.effects, this.scopeIndex, (moved, i) => {
-      moved.scopeIndex = i;
-    });
+    swapRemove(owner.effects, this.scopeIndex, reindexScopeEffect);
     this.scope = undefined;
     this.scopeIndex = -1;
   }
-  disposeDeps(this);
+  if (this.depsTail !== undefined) disposeDeps(this);
   const sub = this.subs;
   if (sub !== undefined) unlink(sub);
-  let failed = false;
-  let cleanupError: unknown;
-  if (this.cleanup) {
-    try {
-      runCleanup(this);
-    } catch (error) {
-      failed = true;
-      cleanupError = error;
-    }
+  if (this.cleanup !== undefined) {
+    stopEffectCleanup(this);
+    return;
   }
-  if (inspectHooks && this.meta) {
+  if (inspectHooks !== undefined && this.meta !== undefined) {
     this.meta.disposed = true;
     inspectHooks.unregister(this.meta.id);
   }
-  runtimeHooks?.dispose(this);
-  if (failed) reportEffectError(cleanupError, this);
+  if (runtimeHooks !== undefined) runtimeHooks.dispose(this);
 }
 
 // An effect threw. With a handler installed, route it there (and let the flush continue with the

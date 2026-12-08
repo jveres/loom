@@ -5,7 +5,7 @@
 // the whole record re-runs; an equal member is a no-op write). Form
 // fields over a settings record, the halves of a pair — the three-line
 // writable recipe, keyed.
-import { type State, untrack, writable } from "./loom.js";
+import { type Read, type State, untrack, writable } from "./loom.js";
 
 export function lens<T extends object, K extends keyof T>(
   source: State<T>,
@@ -14,7 +14,7 @@ export function lens<T extends object, K extends keyof T>(
   return writable(
     () => source()[key],
     (next) => {
-      const current = untrack(() => source());
+      const current = untrack(source as Read<T>);
       if (Object.is(current[key], next)) return;
       const copy = (
         Array.isArray(current) ? current.slice() : { ...current }

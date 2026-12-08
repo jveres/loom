@@ -18,11 +18,11 @@ function r(e, t, n) {
 	throw t;
 }
 // src/core/tracking.ts
-var i = (e) => e();
-function a(e) {
-	i = e;
+var i = (e) => e(), a = () => !1;
+function o(e, t = () => !1) {
+	i = e, a = t;
 }
-function o(e) {
+function s(e) {
 	return i(e);
 }
-export { r as a, e as i, o as n, n as o, t as r, a as t };
+export { e as a, t as i, a as n, r as o, s as r, n as s, o as t };

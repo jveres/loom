@@ -1,16 +1,16 @@
-import { a as e, o as t } from "./tracking-HwerCAqq.js";
+import { o as e, s as t } from "./tracking-DkSte5dL.js";
 // src/core/lifetime.ts
 function n(e) {
 	let n = !e?.aborted, r = [], i = () => {
 		if (!n) return;
 		n = !1, e?.removeEventListener("abort", i);
-		let a;
-		for (let e of r.splice(0)) try {
-			e();
+		let a, o = r.length;
+		for (let e = 0; e < o; e++) try {
+			r[e]();
 		} catch (e) {
 			a ??= [], a.push(e);
 		}
-		t(a, "Multiple Loom resource cleanups failed.");
+		r.length = 0, t(a, "Multiple Loom resource cleanups failed.");
 	};
 	return n && e?.addEventListener("abort", i, { once: !0 }), {
 		get active() {

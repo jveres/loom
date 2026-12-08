@@ -9,25 +9,34 @@
 import { untrack } from "./core/tracking.js";
 import type { Read } from "./loom.js";
 
+const undefinedSentinel = /* @__PURE__ */ Symbol();
+
 export function weakMemo<K extends object, V>(
   compute: (key: K) => V,
   version?: Read<unknown>,
 ): (key: K) => V {
-  let cache = new WeakMap<K, V>();
+  let cache = new WeakMap<K, V | symbol>();
   let stamp: unknown;
   let stamped = false;
+  let pendingKey!: K;
+  const runCompute = (): V => compute(pendingKey);
+
   return (key) => {
     if (version) {
       const now = untrack(version);
       if (!stamped || now !== stamp) {
         stamped = true;
         stamp = now;
-        cache = new WeakMap<K, V>();
+        cache = new WeakMap<K, V | symbol>();
       }
     }
-    if (cache.has(key)) return cache.get(key) as V;
-    const value = untrack(() => compute(key));
-    cache.set(key, value);
+    const hit = cache.get(key);
+    if (hit !== undefined) {
+      return (hit === undefinedSentinel ? undefined : hit) as V;
+    }
+    pendingKey = key;
+    const value = untrack(runCompute);
+    cache.set(key, value === undefined ? undefinedSentinel : value);
     return value;
   };
 }

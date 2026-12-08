@@ -1,6 +1,6 @@
 import { resource as e } from "./async.js";
-import { i as t, r as n } from "./tracking-HwerCAqq.js";
-import { C as r, D as i, c as a, w as o, x as s } from "./loom-aSlsO52R.js";
+import { a as t, i as n } from "./tracking-DkSte5dL.js";
+import { C as r, D as i, c as a, w as o, x as s } from "./loom-CauqBT8k.js";
 // src/db/notifications.ts
 var c = /* @__PURE__ */ new Map();
 function l(e) {
@@ -8,7 +8,12 @@ function l(e) {
 		e();
 	} catch {}
 }
-var u = class {
+function u(e, t) {
+	let [n, r] = e.size <= t.size ? [e, t] : [t, e];
+	for (let e of n) if (r.has(e)) return !0;
+	return !1;
+}
+var d = class {
 	name;
 	mode = o("manual");
 	channel;
@@ -59,7 +64,7 @@ var u = class {
 			this.queued = !1;
 			let e = this.all, t = this.pending;
 			this.all = !1, this.pending = /* @__PURE__ */ new Set();
-			for (let n of [...this.listeners]) this.listeners.has(n) && (e || [...n.stores].some((e) => t.has(e))) && l(n.notify);
+			for (let n of [...this.listeners]) this.listeners.has(n) && (e || u(n.stores, t)) && l(n.notify);
 		}));
 	}
 	commit(e, t) {
@@ -86,32 +91,40 @@ var u = class {
 		this.closeChannel(), l(() => this.mode("manual"));
 	}
 };
-function d(e) {
-	let t = c.get(e);
-	return t || (t = new u(e), c.set(e, t)), t;
-}
 function f(e) {
+	let t = c.get(e);
+	return t || (t = new d(e), c.set(e, t)), t;
+}
+function p(e) {
 	return () => e.mode();
 }
 // src/db/transaction.ts
-var p = class extends Error {
+var m = class extends Error {
 	committed;
 	constructor(e, t, n) {
 		super(e, n), this.name = "TransactionContractError", this.committed = t;
 	}
 };
-function m(e) {
-	if (!Array.isArray(e) || e.length === 0 || e.some((e) => typeof e != "string")) throw TypeError("Declare a nonempty array of store names");
+function h(e) {
+	if (!Array.isArray(e) || e.length === 0) throw TypeError("Declare a nonempty array of store names");
+	if (e.length === 1) {
+		let t = e[0];
+		if (typeof t != "string") throw TypeError("Declare a nonempty array of store names");
+		return [t];
+	}
+	for (let t = 0; t < e.length; t++) if (typeof e[t] != "string") throw TypeError("Declare a nonempty array of store names");
 	return [...new Set(e)];
 }
-function h(e, t = /* @__PURE__ */ new Set()) {
+function g(e, t) {
 	if (typeof e == "string" || typeof e == "number" && Number.isFinite(e)) return e;
-	if (!Array.isArray(e) || t.has(e)) throw TypeError("Expected a finite number, string, or compound key");
-	t.add(e);
-	let n = Array.from(e, (e) => h(e, t));
-	return t.delete(e), n;
+	if (!Array.isArray(e) || t?.has(e)) throw TypeError("Expected a finite number, string, or compound key");
+	let n = t ?? /* @__PURE__ */ new Set();
+	n.add(e);
+	let r = Array(e.length);
+	for (let t = 0; t < e.length; t++) r[t] = g(e[t], n);
+	return n.delete(e), r;
 }
-function g(e) {
+function _(e) {
 	if (!e || !Number.isSafeInteger(e.limit) || e.limit < 1) throw RangeError("Scan limit must be a positive safe integer");
 	let t = e.direction ?? "next";
 	if (t !== "next" && t !== "prev") throw TypeError("Scan direction must be next or prev");
@@ -130,11 +143,11 @@ function g(e) {
 			"lowerOpen",
 			"upperOpen"
 		].some((e) => e in n)) throw TypeError("Exact and bounded ranges cannot be combined");
-		r = IDBKeyRange.only(h(n.only));
+		r = IDBKeyRange.only(g(n.only));
 	} else {
 		let { lower: e, upper: t, lowerOpen: i, upperOpen: a } = n;
 		if (i !== void 0 && (typeof i != "boolean" || e === void 0) || a !== void 0 && (typeof a != "boolean" || t === void 0)) throw TypeError("Open flags require their bound");
-		e !== void 0 && t !== void 0 ? r = IDBKeyRange.bound(h(e), h(t), i, a) : e === void 0 ? t !== void 0 && (r = IDBKeyRange.upperBound(h(t), a)) : r = IDBKeyRange.lowerBound(h(e), i);
+		e !== void 0 && t !== void 0 ? r = IDBKeyRange.bound(g(e), g(t), i, a) : e === void 0 ? t !== void 0 && (r = IDBKeyRange.upperBound(g(t), a)) : r = IDBKeyRange.lowerBound(g(e), i);
 	}
 	return {
 		range: r,
@@ -142,7 +155,7 @@ function g(e) {
 		limit: e.limit
 	};
 }
-function _(e, n, r, i, a, o, s) {
+function v(e, n, r, i, a, o, s) {
 	return new Promise((c, l) => {
 		let u;
 		try {
@@ -151,8 +164,8 @@ function _(e, n, r, i, a, o, s) {
 			o(), l(e);
 			return;
 		}
-		let d = !1, f = !1, m = !1, _, v, y = /* @__PURE__ */ new Set(), b = (e) => {
-			if (m || (m = !0, _ = e), !d) try {
+		let d = !1, f = !1, p = !1, h, v, y = /* @__PURE__ */ new Set(), b = (e) => {
+			if (p || (p = !0, h = e), !d) try {
 				u.abort();
 			} catch {}
 		}, x = () => b(s?.reason);
@@ -160,7 +173,7 @@ function _(e, n, r, i, a, o, s) {
 		let S = () => {
 			d = !0, s?.removeEventListener("abort", x), o();
 		}, C = () => {
-			if (d || f || m) throw new DOMException("Transaction callback is no longer active", "TransactionInactiveError");
+			if (d || f || p) throw new DOMException("Transaction callback is no longer active", "TransactionInactiveError");
 		}, w = (e) => {
 			try {
 				return C(), e();
@@ -181,7 +194,7 @@ function _(e, n, r, i, a, o, s) {
 		})), D = (e) => {
 			let t = (e, t, n) => T(new Promise((r, i) => {
 				try {
-					let a = w(() => g(e)), o = w(() => t(a.range, a.direction)), s = [];
+					let a = w(() => _(e)), o = w(() => t(a.range, a.direction)), s = [];
 					o.onerror = (e) => {
 						e.preventDefault();
 						let t = o.error;
@@ -217,25 +230,25 @@ function _(e, n, r, i, a, o, s) {
 				if (t.keyPath !== null || t.autoIncrement) throw new DOMException("Stores require explicit out-of-line keys", "InvalidAccessError");
 				return {
 					...D(t),
-					get: (e) => E(() => t.get(h(e))),
+					get: (e) => E(() => t.get(g(e))),
 					index: (e) => w(() => D(t.index(e))),
 					...r === "readwrite" ? {
-						put: (n, r) => T(E(() => t.put(r, h(n)), e).then(() => void 0)),
-						delete: (n) => E(() => t.delete(h(n)), e),
+						put: (n, r) => T(E(() => t.put(r, g(n)), e).then(() => void 0)),
+						delete: (n) => E(() => t.delete(g(n)), e),
 						clear: () => E(() => t.clear(), e)
 					} : {}
 				};
 			});
 		} };
 		u.onabort = () => {
-			S(), l(m ? _ : u.error ?? new DOMException("Transaction aborted", "AbortError"));
+			S(), l(p ? h : u.error ?? new DOMException("Transaction aborted", "AbortError"));
 		}, u.oncomplete = () => {
 			d = !0;
 			try {
 				if (y.size) try {
 					a([...y]);
 				} catch {}
-				f ? m ? l(new p("Callback failed after the native transaction committed", !0, { cause: _ })) : c(v) : l(new p("Callback outlived the native transaction; await only its requests", !0));
+				f ? p ? l(new m("Callback failed after the native transaction committed", !0, { cause: h })) : c(v) : l(new m("Callback outlived the native transaction; await only its requests", !0));
 			} finally {
 				S();
 			}
@@ -253,58 +266,57 @@ function _(e, n, r, i, a, o, s) {
 	});
 }
 // src/db/index.ts
-function v() {
+function y() {
 	return new DOMException("Database connection is closed", "InvalidStateError");
 }
-function y(t) {
-	let n = o("open"), c = d(t.name), l = c.retain(), u = !0, p = v(), h = /* @__PURE__ */ new Set(), g = (e) => {
+function b(t) {
+	let n = o("open"), c = f(t.name), l = c.retain(), u = !0, d = y(), m = /* @__PURE__ */ new Set(), g = (e) => {
 		if (u) {
 			u = !1, t.close(), t.onversionchange = null, t.onclose = null;
-			for (let e of h) e();
-			h.clear(), l();
+			for (let e of m) e();
+			m.clear(), l();
 			try {
 				n(e);
 			} catch {}
 		}
 	};
 	t.onversionchange = () => g("versionchange"), t.onclose = () => g("terminated");
-	let y = (e, n, r, i) => {
-		if (!u) return Promise.reject(v());
-		let a;
+	let _ = (e, n, r, i) => u ? v(t, e, n, r, (e) => c.commit(t.version, e), c.retain(), i) : Promise.reject(y()), b = (e, t, n, r) => {
+		if (!u) return Promise.reject(y());
+		let i;
 		try {
-			a = m(e);
+			i = h(e);
 		} catch (e) {
 			return Promise.reject(e);
 		}
-		let o = c.retain();
-		return _(t, a, n, r, (e) => c.commit(t.version, e), o, i);
+		return _(i, t, n, r);
 	};
 	return {
 		connection: () => n(),
-		crossTab: f(c),
-		read: (e, t) => i(() => y(e, "readonly", t)),
-		write: (e, t) => i(() => y(e, "readwrite", t)),
+		crossTab: p(c),
+		read: (e, t) => i(() => b(e, "readonly", t)),
+		write: (e, t) => i(() => b(e, "readwrite", t)),
 		query(t, i) {
-			let o = m(t), l, d = s(() => {
+			let o = h(t), l = new Set(o), f, p = s(() => {
 				let t = 0, a = r((e) => {
 					if (e(++t), !u) return () => {};
-					let n = c.subscribe(new Set(o), () => e(++t)), r = () => {
-						n(), h.delete(r);
+					let n = c.subscribe(l, () => e(++t)), r = () => {
+						n(), m.delete(r);
 					};
-					return h.add(r), r;
+					return m.add(r), r;
 				}, 0);
-				l = e((e, t) => n() === "open" ? (a(), y(o, "readonly", i, t).then((e) => {
-					if (!u) throw v();
+				f = e((e, t) => n() === "open" ? (a(), _(o, "readonly", i, t).then((e) => {
+					if (!u) throw y();
 					return e;
-				})) : Promise.reject(v()));
-			}, { internal: !0 }), f = a(() => () => d.stop(), { internal: !0 });
-			return Object.assign(() => l(), {
-				loading: () => n() === "open" && l.loading(),
-				ready: l.ready,
-				error: () => n() === "open" ? l.error() : p,
-				refresh: l.refresh,
+				})) : Promise.reject(y()));
+			}, { internal: !0 }), g = a(() => () => p.stop(), { internal: !0 });
+			return Object.assign(() => f(), {
+				loading: () => n() === "open" && f.loading(),
+				ready: f.ready,
+				error: () => n() === "open" ? f.error() : d,
+				refresh: f.refresh,
 				stop: () => {
-					f(), d.stop();
+					g(), p.stop();
 				}
 			});
 		},
@@ -314,7 +326,7 @@ function y(t) {
 		close: () => g("closed")
 	};
 }
-function b(e) {
+function x(e) {
 	return new Promise((r, a) => {
 		if (!e || typeof e.name != "string" || !Number.isSafeInteger(e.version) || e.version < 1) {
 			a(/* @__PURE__ */ TypeError("Database name and positive safe integer version are required"));
@@ -364,11 +376,11 @@ function b(e) {
 		}, s.onsuccess = () => {
 			if (l(), c || o?.aborted) s.result.close(), c || a(o?.reason);
 			else try {
-				r(y(s.result));
+				r(b(s.result));
 			} catch (e) {
 				s.result.close(), a(e);
 			}
 		};
 	});
 }
-export { p as TransactionContractError, b as openDatabase };
+export { m as TransactionContractError, x as openDatabase };

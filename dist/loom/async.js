@@ -1,11 +1,11 @@
-import { D as e, c as t, n, w as r } from "./loom-aSlsO52R.js";
+import { D as e, c as t, n, w as r } from "./loom-CauqBT8k.js";
 // src/async/index.ts
 function i(i, a) {
 	let o = r(void 0, a), s = r(!0, a), c = r(!1, a), l = r(void 0, a), u = r(0, a), d = 0, f = t(() => {
 		u();
 		let t = !0, r = new AbortController();
 		s(!0);
-		let a = e(() => o()), d;
+		let a = e(o), d;
 		try {
 			d = i(a, r.signal);
 		} catch (e) {
@@ -34,6 +34,9 @@ function i(i, a) {
 	});
 }
 function a(...e) {
-	return () => e.some((e) => e.loading());
+	return () => {
+		for (let t = 0; t < e.length; t++) if (e[t].loading()) return !0;
+		return !1;
+	};
 }
 export { a as pending, i as resource };

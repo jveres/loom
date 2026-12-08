@@ -10,6 +10,7 @@ import { escapeText } from "./escape.js";
 
 const safeAttrNamePattern = /^[A-Za-z_:][A-Za-z0-9:._-]*$/;
 const safeCssPropPattern = /^(?:--|-?)[A-Za-z][A-Za-z0-9-]*$/;
+const styleStripFast = /["<>{};]/;
 const styleStripAll = /["<>{};]/g;
 
 const unsafeUrlPattern =
@@ -18,10 +19,72 @@ const unsafeUrlPattern =
 // Browsers strip ASCII tab/newline/CR from anywhere in a URL and trim leading C0 controls/spaces
 // before resolving the scheme, so `jav\tascript:` or `\x01javascript:` parse as `javascript:`.
 // biome-ignore lint/suspicious/noControlCharactersInRegex: intentional C0/space strip for URL scheme check.
+const urlControlFast = /[\u0000-\u0020]/;
+// biome-ignore lint/suspicious/noControlCharactersInRegex: intentional C0/space strip for URL scheme check.
 const urlControlChars = /[\u0000-\u0020]/g;
 
 const urlAttrPattern =
   /^(?:[^:]+:)?(?:href|src|action|formaction|cite|data|poster)$/;
+
+const ATTR_INVALID = 0;
+const ATTR_DROP = 1;
+const ATTR_VALID = 2;
+const ATTR_ARIA = 4;
+const ATTR_CLASS = 8;
+const ATTR_STYLE = 16;
+const ATTR_URL = 32;
+
+interface AttrMeta {
+  readonly flags: number;
+  readonly bare: string;
+  readonly open: string;
+}
+
+const attrMetaCache = /* @__PURE__ */ new Map<string, AttrMeta>();
+const cssPropCache = /* @__PURE__ */ new Map<string, string | null>();
+
+function resolveAttrMeta(name: string): AttrMeta {
+  let meta = attrMetaCache.get(name);
+  if (meta !== undefined) return meta;
+  let flags: number;
+  let attrName = name;
+  if (
+    name === "key" ||
+    name === "__proto__" ||
+    name === "constructor" ||
+    name === "prototype" ||
+    name.startsWith("on")
+  ) {
+    flags = ATTR_DROP;
+  } else {
+    if (name === "className") attrName = "class";
+    else if (name === "htmlFor") attrName = "for";
+    if (!safeAttrNamePattern.test(attrName)) {
+      flags = ATTR_INVALID;
+    } else {
+      flags = ATTR_VALID;
+      if (isAriaAttr(attrName)) flags |= ATTR_ARIA;
+      if (attrName === "class") flags |= ATTR_CLASS;
+      else if (attrName === "style") flags |= ATTR_STYLE;
+      else if (urlAttrPattern.test(attrName)) flags |= ATTR_URL;
+    }
+  }
+  meta = {
+    flags,
+    bare: ` ${attrName}`,
+    open: ` ${attrName}="`,
+  };
+  if (attrMetaCache.size < 2048) attrMetaCache.set(name, meta);
+  return meta;
+}
+
+function resolveCssProp(name: string): string | null {
+  let prop = cssPropCache.get(name);
+  if (prop !== undefined) return prop;
+  prop = safeCssPropPattern.test(name) ? cssPropName(name) : null;
+  if (cssPropCache.size < 2048) cssPropCache.set(name, prop);
+  return prop;
+}
 
 function warnDropped(tag: string, name: string, reason: string): void {
   console.warn(`[loom/html] dropped <${tag}> attribute "${name}": ${reason}`);
@@ -33,52 +96,41 @@ export function renderAttribute(
   value: unknown,
   dev: boolean,
 ): string {
-  if (
-    value == null ||
-    name === "key" ||
-    name === "__proto__" ||
-    name === "constructor" ||
-    name === "prototype" ||
-    name.startsWith("on")
-  ) {
-    return "";
-  }
+  if (value == null) return "";
+  const meta = resolveAttrMeta(name);
+  const flags = meta.flags;
+  if (flags === ATTR_DROP) return "";
 
-  const attrName =
-    name === "className" ? "class" : name === "htmlFor" ? "for" : name;
   let attrValue = typeof value === "function" ? value() : value;
-  if (attrValue == null || (attrValue === false && !isAriaAttr(attrName))) {
+  if (attrValue == null || (attrValue === false && !(flags & ATTR_ARIA))) {
     return "";
   }
-  if (!safeAttrNamePattern.test(attrName)) {
+  if (flags === ATTR_INVALID) {
     if (dev) warnDropped(tag, name, "not a valid HTML attribute name");
     return "";
   }
 
-  if (attrName === "class" && typeof attrValue !== "string") {
-    attrValue = normalizeClass(attrValue);
-  } else if (
-    attrName === "style" &&
-    attrValue &&
-    typeof attrValue === "object"
-  ) {
+  if (flags & ATTR_CLASS) {
+    if (typeof attrValue !== "string") attrValue = normalizeClass(attrValue);
+  } else if (flags & ATTR_STYLE && attrValue && typeof attrValue === "object") {
     attrValue = serializeStyle(attrValue);
   }
 
-  if (attrValue === true) return ` ${attrName}`;
+  if (attrValue === true) return meta.bare;
 
   const stringValue =
     typeof attrValue === "string" ? attrValue : `${attrValue}`;
-  if (
-    stringValue.includes(":") &&
-    urlAttrPattern.test(attrName) &&
-    unsafeUrlPattern.test(stringValue.replace(urlControlChars, ""))
-  ) {
-    if (dev) warnDropped(tag, name, "unsafe URL scheme");
-    return "";
+  if (flags & ATTR_URL && stringValue.includes(":")) {
+    const cleaned = urlControlFast.test(stringValue)
+      ? stringValue.replace(urlControlChars, "")
+      : stringValue;
+    if (unsafeUrlPattern.test(cleaned)) {
+      if (dev) warnDropped(tag, name, "unsafe URL scheme");
+      return "";
+    }
   }
 
-  return ` ${attrName}="${escapeText(stringValue)}"`;
+  return `${meta.open}${escapeText(stringValue)}"`;
 }
 
 function normalizeClass(value: unknown): string {
@@ -86,7 +138,8 @@ function normalizeClass(value: unknown): string {
   if (typeof value === "function") return normalizeClass(value());
   let out = "";
   if (Array.isArray(value)) {
-    for (const item of value) {
+    for (let i = 0; i < value.length; i++) {
+      const item = value[i];
       const normalized = item && normalizeClass(item);
       if (normalized) out = out ? `${out} ${normalized}` : normalized;
     }
@@ -109,7 +162,7 @@ function normalizeClass(value: unknown): string {
 // style so far, and a map adds declarations.
 function serializeStyle(value: unknown, out = ""): string {
   if (Array.isArray(value)) {
-    for (const item of value) out = serializeStyle(item, out);
+    for (let i = 0; i < value.length; i++) out = serializeStyle(value[i], out);
     return out;
   }
   if (!value) return out;
@@ -119,19 +172,28 @@ function serializeStyle(value: unknown, out = ""): string {
       if (!Object.hasOwn(value, name)) continue;
       let resolved = (value as Record<string, unknown>)[name];
       if (typeof resolved === "function") resolved = resolved();
-      if (resolved == null || !safeCssPropPattern.test(name)) continue;
-      const cssValue =
-        typeof resolved === "number"
-          ? `${resolved}`
-          : `${resolved}`.replace(styleStripAll, "");
-      if (
-        (cssValue.includes("(") || cssValue.includes(":")) &&
-        /expression\(|^\s*javascript:/i.test(
-          cssValue.replace(urlControlChars, ""),
-        )
-      )
-        continue;
-      out = `${out ? `${out};` : ""}${cssPropName(name)}:${cssValue}`;
+      if (resolved == null) continue;
+      const prop = resolveCssProp(name);
+      if (prop === null) continue;
+      let cssValue: string;
+      if (typeof resolved === "number") {
+        cssValue = `${resolved}`;
+      } else {
+        const raw = typeof resolved === "string" ? resolved : `${resolved}`;
+        cssValue = styleStripFast.test(raw)
+          ? raw.replace(styleStripAll, "")
+          : raw;
+        if (
+          /[xj]/i.test(cssValue) &&
+          (cssValue.includes("(") || cssValue.includes(":"))
+        ) {
+          const cleaned = urlControlFast.test(cssValue)
+            ? cssValue.replace(urlControlChars, "")
+            : cssValue;
+          if (/expression\(|^\s*javascript:/i.test(cleaned)) continue;
+        }
+      }
+      out = out ? `${out};${prop}:${cssValue}` : `${prop}:${cssValue}`;
     }
   }
   return out;
@@ -157,7 +219,8 @@ export function serializeAttributes(
   const dev = options?.dev === true;
   for (const name in attrs) {
     if (!Object.hasOwn(attrs, name)) continue;
-    out += renderAttribute(tag, name, attrs[name], dev);
+    const rendered = renderAttribute(tag, name, attrs[name], dev);
+    if (rendered) out += rendered;
   }
   return out;
 }

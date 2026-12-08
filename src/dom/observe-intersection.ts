@@ -23,15 +23,11 @@ type Pool = ObserverPool<IntersectionObserverEntry>;
 
 const poolsByHost = new WeakMap<object, Map<string, Pool>>();
 
-interface NormalizedOptions {
-  readonly rootMargin: string;
-  readonly threshold: number | number[];
-}
-
 const marginCache = new Map<string, string>();
 const ZERO_PART = /^[+-]?0(?:\.0+)?(?:[a-z%]+)?$/i;
 
 function normalizeMargin(value = "0px"): string {
+  if (value === "0px") return "0px 0px 0px 0px";
   const hit = marginCache.get(value);
   if (hit !== undefined) return hit;
   const [top = "0px", right = top, bottom = top, left = right] = value
@@ -45,22 +41,6 @@ function normalizeMargin(value = "0px"): string {
   return normalized;
 }
 
-function normalizeOptions(
-  options?: ObserveIntersectionOptions,
-): NormalizedOptions {
-  const rootMargin = normalizeMargin(options?.rootMargin);
-  const raw = options?.threshold;
-  if (raw === undefined || typeof raw === "number")
-    return { rootMargin, threshold: raw ?? 0 };
-  const unique = [...raw]
-    .sort((a, b) => a - b)
-    .filter((value, index, list) => value !== list[index - 1]);
-  return {
-    rootMargin,
-    threshold: unique.length <= 1 ? (unique[0] ?? 0) : unique,
-  };
-}
-
 export function observeIntersection(
   el: Element,
   cb: IntersectionCallback,
@@ -71,8 +51,18 @@ export function observeIntersection(
   const root = options?.root ?? null;
   const realm = el.ownerDocument.defaultView ?? globalThis;
   const host = root ?? realm;
-  const { rootMargin, threshold } = normalizeOptions(options);
-  const key = `${rootMargin}|${Array.isArray(threshold) ? threshold.join() : threshold}`;
+  const rootMargin = normalizeMargin(options?.rootMargin);
+  const raw = options?.threshold;
+  let threshold: number | number[];
+  if (raw === undefined || typeof raw === "number") {
+    threshold = raw ?? 0;
+  } else {
+    const unique = [...raw]
+      .sort((a, b) => a - b)
+      .filter((v, i, list) => v !== list[i - 1]);
+    threshold = unique.length <= 1 ? (unique[0] ?? 0) : unique;
+  }
+  const key = `${rootMargin}|${threshold}`;
   let pools = poolsByHost.get(host);
   if (!pools) {
     pools = new Map();

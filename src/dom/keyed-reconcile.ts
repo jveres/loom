@@ -19,14 +19,33 @@ export interface ListOptions<T> extends EachOptions<T> {
 
 export type LoomKey = string | number;
 
-const keyedPass = /* @__PURE__ */ Symbol();
-const keyedItem = /* @__PURE__ */ Symbol();
-type StampedElement<T = unknown> = Element &
-  Record<symbol, number | T | undefined>;
+interface RowEntry<T> {
+  readonly key: LoomKey;
+  node: Element;
+  pass: number;
+  item: T;
+}
+
+interface KeyedCache<T> {
+  readonly entries: Map<LoomKey, RowEntry<T>>;
+  list: RowEntry<T>[];
+  ordered: Element[];
+}
+
+const cacheKey = /* @__PURE__ */ Symbol();
+
+type CachedNodes<T> = Map<LoomKey, Element> & {
+  [cacheKey]?: KeyedCache<T>;
+};
+
 let nextPass = 0;
 
 function dupKey(k: LoomKey): never {
   throw new Error(`Duplicate Loom key "${k}".`);
+}
+
+function sameKey(a: LoomKey, b: LoomKey): boolean {
+  return a === b || (Number.isNaN(a) && Number.isNaN(b));
 }
 
 // Validate identities before rendering, stage new resources, then commit placement
@@ -41,97 +60,206 @@ export function reconcileKeyed<T>(
   reorder = true,
   update?: ListUpdate<T>,
 ): void {
+  let cache = (nodes as CachedNodes<T>)[cacheKey];
+  if (!cache || (nodes.size === 0 && cache.list.length !== 0)) {
+    const entries = new Map<LoomKey, RowEntry<T>>();
+    const list: RowEntry<T>[] = [];
+    const ordered: Element[] = [];
+    if (nodes.size > 0) {
+      for (const [k, node] of nodes) {
+        const entry: RowEntry<T> = {
+          key: k,
+          node,
+          pass: 0,
+          item: undefined as T,
+        };
+        entries.set(k, entry);
+        list.push(entry);
+        ordered.push(node);
+      }
+    }
+    cache = { entries, list, ordered };
+    (nodes as CachedNodes<T>)[cacheKey] = cache;
+  }
+
+  const entries = cache.entries;
+  const prevList = cache.list;
+  const prevOrdered = cache.ordered;
+  const prevLen = prevList.length;
   const length = items.length;
-  const previousSize = nodes.size;
   const pass = ++nextPass;
-  const ordered = new Array<Element>(length);
-  let keys: LoomKey[] | undefined;
+  const delta = prevLen - length;
+
+  let same = length === prevLen;
+  let nextList: Array<RowEntry<T> | undefined> | undefined;
+  let nextOrdered: Array<Element | undefined> | undefined;
+  let nextKeys: LoomKey[] | undefined;
   let reused = 0;
+  let firstNewKey: LoomKey | undefined;
+  let hasFirstNewKey = false;
   let newKeys: Set<LoomKey> | undefined;
 
   for (let index = 0; index < length; index++) {
     const k = key(items[index] as T);
-    const existing =
-      previousSize > 0
-        ? (nodes.get(k) as StampedElement<T> | undefined)
-        : undefined;
+    if (same) {
+      if (sameKey(k, (prevList[index] as RowEntry<T>).key)) continue;
+      same = false;
+    }
+    if (!nextList) {
+      nextList = new Array<RowEntry<T> | undefined>(length);
+      nextOrdered = new Array<Element | undefined>(length);
+      for (let i = 0; i < index; i++) {
+        const prev = prevList[i] as RowEntry<T>;
+        prev.pass = pass;
+        nextList[i] = prev;
+        nextOrdered[i] = prev.node;
+      }
+      reused = index;
+    }
+    let existing: RowEntry<T> | undefined;
+    if (prevLen > 0) {
+      const sameSlot = index < prevLen ? prevList[index] : undefined;
+      if (sameSlot !== undefined && sameKey(sameSlot.key, k)) {
+        existing = sameSlot;
+      } else {
+        const shifted = index + delta;
+        const shiftedSlot =
+          shifted >= 0 && shifted < prevLen ? prevList[shifted] : undefined;
+        if (shiftedSlot !== undefined && sameKey(shiftedSlot.key, k)) {
+          existing = shiftedSlot;
+        } else {
+          const rev = prevLen - 1 - index;
+          const revSlot = rev >= 0 && rev < prevLen ? prevList[rev] : undefined;
+          if (revSlot !== undefined && sameKey(revSlot.key, k)) {
+            existing = revSlot;
+          } else {
+            existing = entries.get(k);
+          }
+        }
+      }
+    }
     if (existing !== undefined) {
-      if (existing[keyedPass] === pass) dupKey(k);
-      existing[keyedPass] = pass;
-      ordered[index] = existing;
+      if (existing.pass === pass) dupKey(k);
+      existing.pass = pass;
+      nextList[index] = existing;
+      (nextOrdered as Array<Element | undefined>)[index] = existing.node;
       reused++;
-      if (keys !== undefined) keys[index] = k;
     } else {
-      newKeys ??= new Set();
-      if (newKeys.has(k)) dupKey(k);
-      newKeys.add(k);
-      keys ??= new Array<LoomKey>(length);
-      keys[index] = k;
+      nextKeys ??= new Array<LoomKey>(length);
+      nextKeys[index] = k;
+      if (!hasFirstNewKey) {
+        firstNewKey = k;
+        hasFirstNewKey = true;
+      } else if (newKeys === undefined) {
+        if (sameKey(k, firstNewKey as LoomKey)) dupKey(k);
+        newKeys = new Set([firstNewKey as LoomKey, k]);
+      } else {
+        if (newKeys.has(k)) dupKey(k);
+        newKeys.add(k);
+      }
     }
   }
 
-  const place = (): void => {
-    if (reorder) positionOrdered(parent, ordered, before);
-    else
-      for (const node of ordered)
+  const place = (list: readonly Element[]): void => {
+    if (reorder) positionOrdered(parent, list, before);
+    else {
+      for (let i = 0; i < list.length; i++) {
+        const node = list[i] as Element;
         if (!node.parentNode) parent.appendChild(node);
+      }
+    }
   };
 
+  if (same) {
+    if (length !== 0) {
+      if (update) {
+        withConstructionRollback(() => {
+          untrack(() => {
+            for (let i = 0; i < length; i++) {
+              const entry = prevList[i] as RowEntry<T>;
+              const item = items[i] as T;
+              if (item !== entry.item) update(entry.node, item, entry.item);
+            }
+          });
+          place(prevOrdered);
+        });
+        for (let i = 0; i < length; i++) {
+          (prevList[i] as RowEntry<T>).item = items[i] as T;
+        }
+      } else {
+        place(prevOrdered);
+      }
+    }
+    return;
+  }
+
+  const committedList = (nextList ?? []) as RowEntry<T>[];
+  const committedOrdered = (nextOrdered ?? []) as Element[];
+
   if (reused === length && update === undefined) {
-    if (length !== 0) place();
+    if (length !== 0) place(committedOrdered);
   } else {
-    let created: [LoomKey, StampedElement<T>][] | undefined;
+    let created: RowEntry<T>[] | undefined;
     withConstructionRollback(() => {
       try {
         untrack(() => {
           for (let index = 0; index < length; index++) {
-            let node = ordered[index] as StampedElement<T> | undefined;
+            const entry = committedList[index];
             const item = items[index] as T;
-            if (node === undefined) {
-              const k = (keys as LoomKey[])[index] as LoomKey;
-              const keyText = String(k);
-              node = render(item, keyText) as StampedElement<T>;
+            if (entry === undefined) {
+              const k = (nextKeys as LoomKey[])[index] as LoomKey;
+              const keyText = typeof k === "string" ? k : `${k}`;
+              const node = render(item, keyText);
+              const fresh: RowEntry<T> = { key: k, node, pass, item };
               created ??= [];
-              created.push([k, node]);
+              created.push(fresh);
               node.setAttribute("data-loom-key", keyText);
-              ordered[index] = node;
-            } else if (update && item !== (node[keyedItem] as T)) {
-              update(node, item, node[keyedItem] as T);
+              committedList[index] = fresh;
+              committedOrdered[index] = node;
+            } else if (update && item !== entry.item) {
+              update(entry.node, item, entry.item);
             }
           }
         });
-        if (previousSize === 0 && length !== 0) {
+        if (prevLen === 0 && length !== 0) {
           const fragment = (
             parent.ownerDocument ?? document
           ).createDocumentFragment();
-          for (const node of ordered) fragment.appendChild(node);
+          for (let i = 0; i < length; i++) {
+            fragment.appendChild(committedOrdered[i] as Element);
+          }
           parent.insertBefore(fragment, before);
         } else {
-          place();
+          place(committedOrdered);
         }
       } catch (error) {
-        removeNodes(created ? created.map((pair) => pair[1]) : [], [error]);
+        removeNodes(created ? created.map((entry) => entry.node) : [], [error]);
       }
     });
     if (created) {
-      for (const [k, node] of created) {
-        node[keyedPass] = pass;
-        nodes.set(k, node);
+      for (let i = 0; i < created.length; i++) {
+        const entry = created[i] as RowEntry<T>;
+        entries.set(entry.key, entry);
+        nodes.set(entry.key, entry.node);
       }
     }
     if (update) {
       for (let index = 0; index < length; index++) {
-        (ordered[index] as StampedElement<T>)[keyedItem] = items[index] as T;
+        (committedList[index] as RowEntry<T>).item = items[index] as T;
       }
     }
   }
 
-  if (reused !== previousSize) {
+  cache.list = committedList;
+  cache.ordered = committedOrdered;
+  if (reused !== prevLen) {
     const outgoing: Element[] = [];
-    for (const [k, node] of nodes) {
-      if ((node as StampedElement<T>)[keyedPass] === pass) continue;
-      nodes.delete(k);
-      outgoing.push(node);
+    for (let i = 0; i < prevLen; i++) {
+      const entry = prevList[i] as RowEntry<T>;
+      if (entry.pass === pass) continue;
+      entries.delete(entry.key);
+      nodes.delete(entry.key);
+      outgoing.push(entry.node);
     }
     removeNodes(outgoing);
   }

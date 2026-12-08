@@ -18,11 +18,35 @@ type JsxType = string | Component<object>;
 
 const safeTagNamePattern = /^[A-Za-z][A-Za-z0-9:._-]*$/;
 
-const voidElements = new Set(
+const voidElements = /* @__PURE__ */ new Set(
   "area base br col embed hr img input link meta param source track wbr".split(
     " ",
   ),
 );
+
+interface TagMeta {
+  readonly open: string;
+  readonly close: string | null;
+}
+
+const tagCache = /* @__PURE__ */ new Map<string, TagMeta | null>();
+
+function resolveTagMeta(type: string): TagMeta {
+  let meta = tagCache.get(type);
+  if (meta === undefined) {
+    meta = safeTagNamePattern.test(type)
+      ? {
+          open: `<${type}`,
+          close: voidElements.has(type) ? null : `</${type}>`,
+        }
+      : null;
+    if (tagCache.size < 512) tagCache.set(type, meta);
+  }
+  if (meta === null) {
+    throw new Error(`Invalid HTML tag name "${type}".`);
+  }
+  return meta;
+}
 
 export function jsx(type: string, props: JsxProps, key?: string | number): Html;
 export function jsx<P extends object>(
@@ -72,11 +96,8 @@ function createJsx(type: JsxType, props: JsxProps, dev: boolean): Html {
 }
 
 function renderElement(type: string, props: JsxProps, dev: boolean): Html {
-  if (!safeTagNamePattern.test(type)) {
-    throw new Error(`Invalid HTML tag name "${type}".`);
-  }
-
-  let out = `<${type}`;
+  const tag = resolveTagMeta(type);
+  let out = tag.open;
   let children: HtmlChild;
   if (props) {
     for (const name in props) {
@@ -85,14 +106,16 @@ function renderElement(type: string, props: JsxProps, dev: boolean): Html {
         children = props[name] as HtmlChild;
         continue;
       }
-      out += renderAttribute(type, name, props[name], dev);
+      const rendered = renderAttribute(type, name, props[name], dev);
+      if (rendered) out += rendered;
     }
   }
   out += ">";
 
-  if (!voidElements.has(type)) {
+  const close = tag.close;
+  if (close !== null) {
     if (children !== undefined) out += renderToString(children);
-    out += `</${type}>`;
+    out += close;
   }
 
   return unsafeHtml(out);

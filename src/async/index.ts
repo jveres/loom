@@ -64,7 +64,7 @@ export function resource<T>(
     loading(true);
     // Only the previous-value read is untracked — the fetcher's own synchronous reads are the
     // resource's dependencies.
-    const previous = untrack(() => value());
+    const previous = untrack(value as Read<T | undefined>);
     let pending: Promise<T>;
     try {
       pending = fetcher(previous, controller.signal);
@@ -120,5 +120,11 @@ export function resource<T>(
 export function pending(
   ...resources: ReadonlyArray<Pick<Resource<unknown>, "loading">>
 ): Read<boolean> {
-  return () => resources.some((r) => r.loading());
+  return () => {
+    for (let i = 0; i < resources.length; i++) {
+      if ((resources[i] as Pick<Resource<unknown>, "loading">).loading())
+        return true;
+    }
+    return false;
+  };
 }

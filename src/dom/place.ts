@@ -7,13 +7,27 @@ type MovableParent = Node & {
 // the platform has `moveBefore`, the move preserves state that a remove+insert resets — iframe
 // documents, focus, selection, playing media, running CSS animations. New or reparented nodes (and
 // older engines) take the classic insertBefore path.
-function placeBefore(parent: Node, node: Node, ref: Node | null): void {
-  const movable = parent as MovableParent;
-  if (movable.moveBefore !== undefined && node.parentNode === parent) {
-    movable.moveBefore(node, ref);
+function placeBefore(
+  parent: Node,
+  node: Node,
+  ref: Node | null,
+  move = (parent as MovableParent).moveBefore,
+): void {
+  if (move !== undefined && node.parentNode === parent) {
+    move.call(parent, node, ref);
   } else {
     parent.insertBefore(node, ref);
   }
+}
+
+function moveChildBefore(
+  parent: Node,
+  node: Node,
+  ref: Node | null,
+  move: MovableParent["moveBefore"],
+): void {
+  if (move !== undefined) move.call(parent, node, ref);
+  else parent.insertBefore(node, ref);
 }
 
 /** Position members in the requested relative order, inserting new nodes before `end`.
@@ -49,8 +63,9 @@ export function positionOrdered(
     }
     previous = node;
   }
+  const move = (parent as MovableParent).moveBefore;
   if (contiguous) {
-    if (hasMissing) sweep(parent, ordered, 0, n - 1, end);
+    if (hasMissing) sweep(parent, ordered, 0, n - 1, end, undefined, move);
     return;
   }
 
@@ -79,13 +94,13 @@ export function positionOrdered(
           (ordered[head + 1] as Node).parentNode === parent))
     ) {
       if (head + 1 === tail) {
-        placeBefore(parent, domFront, afterTail);
+        moveChildBefore(parent, domFront, afterTail, move);
         return;
       }
       const nextFront = domFront.nextSibling;
       const prevBack = domBack.previousSibling;
-      placeBefore(parent, domBack, domFront);
-      placeBefore(parent, domFront, afterTail);
+      moveChildBefore(parent, domBack, domFront, move);
+      moveChildBefore(parent, domFront, afterTail, move);
       afterTail = domFront;
       domFront = nextFront;
       domBack = prevBack;
@@ -126,6 +141,7 @@ export function positionOrdered(
       tail,
       afterTail,
       inOrder ? undefined : keptIndexes(seq, m, span),
+      move,
     );
   }
 }
@@ -136,13 +152,14 @@ function sweep(
   head: number,
   tail: number,
   end: Node | null,
-  keep?: Uint8Array,
+  keep: Uint8Array | undefined,
+  move: MovableParent["moveBefore"],
 ): void {
   let next: Node | null = end;
   for (let i = tail; i >= head; i--) {
     const node = ordered[i] as Node;
     if (keep ? keep[i - head] === 0 : node.parentNode !== parent) {
-      placeBefore(parent, node, next);
+      placeBefore(parent, node, next, move);
     }
     next = node;
   }
