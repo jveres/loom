@@ -1,5 +1,5 @@
 import { r as e } from "./jsx-props-BmFOdt8N.js";
-import { o as t } from "./dom-DokB8AUN.js";
+import { o as t } from "./dom-DNBVO2I_.js";
 // src/dom/jsx-runtime.ts
 function n(e, t, n) {
 	return o(e, t);

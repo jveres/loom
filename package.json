@@ -1,6 +1,6 @@
 {
   "name": "loom",
-  "version": "0.12.4",
+  "version": "0.12.5",
   "private": true,
   "type": "module",
   "description": "A tiny runtime reactive UI core.",
@@ -127,15 +127,15 @@
     }
   },
   "devDependencies": {
-    "@biomejs/biome": "2.6.6",
-    "@types/node": "^26.6.6",
+    "@biomejs/biome": "2.6.10",
+    "@types/node": "^26.6.11",
     "alien-signals": "3.2.1",
     "esbuild": "^0.28.2",
     "happy-dom": "^21.0.4",
     "idiomorph": "^0.8.0",
-    "playwright": "1.65.0",
+    "playwright": "1.65.2",
     "typescript": "7.0.2",
-    "vite": "8.3.6",
-    "vitest": "^5.1.0"
+    "vite": "8.4.1",
+    "vitest": "^5.1.2"
   }
 }

@@ -2,8 +2,8 @@ import { t as e } from "./lifetime-IDYcZLpq.js";
 import { n as t } from "./tracking-HwerCAqq.js";
 import { t as n } from "./lifetime-DdRKdS6U.js";
 import { t as r } from "./jsx-props-BmFOdt8N.js";
-import { D as i, T as a, s as o } from "./loom-BgjgvIHv.js";
-import { n as s, r as c, t as l } from "./scroll-extent-Dh-xcBpY.js";
+import { D as i, T as a, s as o } from "./loom-aSlsO52R.js";
+import { n as s, r as c, t as l } from "./scroll-extent-C7HBs8i9.js";
 import { a as u } from "./ownership-base-BPvhwEHR.js";
 // src/dom/css-completion.ts
 var d = (e, t) => {
@@ -23,7 +23,7 @@ function p(r, i, a, o) {
 			for (let r = 0; r < t.length; r++) {
 				let i = t[r];
 				if (!i || i === "none" || e !== void 0 && e !== i) continue;
-				let a = d(n.animationIterationCount, r), o = a === "infinite" ? Infinity : Math.max(0, Number(a || "1")), s = f(n.animationDuration, r), u = o === Infinity ? Infinity : Math.max(0, s * o + f(n.animationDelay, r));
+				let a = d(n.animationIterationCount, r), o = a === "infinite" ? 1e400 : Math.max(0, Number(a || "1")), s = f(n.animationDuration, r), u = o === 1e400 ? 1e400 : Math.max(0, s * o + f(n.animationDelay, r));
 				u !== 0 && (c.set(i, (c.get(i) ?? 0) + 1), l = Math.max(l, u));
 			}
 		} else {
@@ -141,7 +141,7 @@ function S(t, d = {}) {
 		A && (u(t, A), f.add(() => a(A)));
 		let j = -1, M = -1, N, P;
 		f.add(() => N?.cancel()), f.add(() => P?.cancel());
-		let F = "var(--scroll-fade-gutter, 0px)", I = `${`linear-gradient(${r}, transparent 0, transparent ${h}, #000 ${h}, transparent calc(${h} + ${S}), transparent calc(100% - ${b} - ${w}), #000 calc(100% - ${b}), transparent calc(100% - ${b}), transparent 100%)`}, linear-gradient(#000, #000)`, L = n ? `100% calc(100% - ${F}), 100% 100%` : `calc(100% - ${F}) 100%, 100% 100%`;
+		let F = "var(--scroll-fade-gutter, 0px)", I = `linear-gradient(${r}, transparent 0, transparent ${h}, #000 ${h}, transparent calc(${h} + ${S}), transparent calc(100% - ${b} - ${w}), #000 calc(100% - ${b}), transparent calc(100% - ${b}), transparent 100%), linear-gradient(#000, #000)`, L = n ? `100% calc(100% - ${F}), 100% 100%` : `calc(100% - ${F}) 100%, 100% 100%`;
 		p.maskImage = I, p.maskRepeat = "no-repeat", p.maskSize = L, p.maskComposite = "exclude", p.webkitMaskImage = I, p.webkitMaskRepeat = "no-repeat", p.webkitMaskSize = L, p.webkitMaskComposite = "xor";
 		for (let e of m) g.set(e, p[e] ?? "");
 		let R = (e, n, r, i) => {

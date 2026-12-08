@@ -110,7 +110,7 @@ function d(e, t, n, r, i) {
 function f(n, r, i, a) {
 	let o = a.slop ?? 10, s = a.recentMs ?? 600;
 	if (!Number.isFinite(o) || o < 0 || !Number.isFinite(s) || s < 0) throw RangeError("Tap distances and durations must be finite and non-negative.");
-	let c = t(n, a.signal), l = -Infinity;
+	let c = t(n, a.signal), l = -1e400;
 	return d(n, c, o, (t) => {
 		l = u(n), e(() => r(t));
 	}, i), {
@@ -183,12 +183,12 @@ function _(e, t, n = {}) {
 function v(e, t, n = {}) {
 	let r = n.withinMs ?? 350;
 	if (!Number.isFinite(r) || r < 0) throw RangeError("Double tap interval must be finite and non-negative.");
-	let i = -Infinity;
+	let i = -1e400;
 	return f(e, (n) => {
 		let a = u(e);
-		a - i < r ? (i = -Infinity, t(n)) : i = a;
+		a - i < r ? (i = -1e400, t(n)) : i = a;
 	}, () => {
-		i = -Infinity;
+		i = -1e400;
 	}, n).stop;
 }
 export { s as a, c as i, g as n, o, _ as r, a as s, v as t };

@@ -1,6 +1,6 @@
-import { a as e, u as t } from "./loom-BgjgvIHv.js";
+import { a as e, u as t } from "./loom-aSlsO52R.js";
 // src/core/defer.ts
-var n = () => performance.now(), r = 1, i = 2, a = Infinity, o = [], s = [], c = 0, l = 0, u = !1, d = a, f, p = !1, m = !1, h;
+var n = () => performance.now(), r = 1, i = 2, a = 1e400, o = [], s = [], c = 0, l = 0, u = !1, d = a, f, p = !1, m = !1, h;
 function g(e, t) {
 	let n = [e, t], r = s.length;
 	for (s.push(n); r > 0;) {

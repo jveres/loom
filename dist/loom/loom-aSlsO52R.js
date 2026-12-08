@@ -35,7 +35,7 @@ function i({ update: e, notify: t, unwatched: n }) {
 	}
 	function a(e, n) {
 		let r = e.nextSub, i;
-		top: do {
+		e: do {
 			let a = e.sub, o = a.flags;
 			if (o & 60 ? o & 12 ? o & 4 ? !(o & 48) && c(e, a) ? (a.flags = o | 40, o &= 1) : o = 0 : a.flags = o & -9 | 32 : o = 0 : (a.flags = o | 32, n && (a.flags |= 8)), o & 2 && t(a), o & 1) {
 				let t = a.subs;
@@ -52,7 +52,7 @@ function i({ update: e, notify: t, unwatched: n }) {
 			else {
 				for (; i !== void 0;) if (e = i.value, i = i.prev, e !== void 0) {
 					r = e.nextSub;
-					continue top;
+					continue e;
 				}
 				break;
 			}
@@ -60,7 +60,7 @@ function i({ update: e, notify: t, unwatched: n }) {
 	}
 	function o(t, n) {
 		let r, i = 0, a = !1;
-		top: do {
+		e: do {
 			let o = t.dep, c = o.flags;
 			if (n.flags & 16) a = !0;
 			else if ((c & 17) == 17) {
@@ -93,7 +93,7 @@ function i({ update: e, notify: t, unwatched: n }) {
 				let i = t.nextDep;
 				if (i !== void 0) {
 					t = i;
-					continue top;
+					continue e;
 				}
 			}
 			return a && !!n.flags;
