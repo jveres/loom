@@ -25,6 +25,7 @@ import { html, renderToString } from "loom/html";
 import { revisions } from "loom/model";
 import { events, meter } from "loom/observe";
 import { bindStorage, codecs, storageSlot } from "loom/storage";
+import { version } from "../package.json";
 import "./styles.css";
 
 // Enable zero-overhead node registration unless ?noinspect is set, so opening the inspector at
@@ -702,7 +703,7 @@ const shell = (
           <span class="brand-dot" aria-hidden="true" />
           Loom
         </a>
-        <span class="brand-ver">v0.12</span>
+        <span class="brand-ver">{`v${version}`}</span>
       </div>
 
       <nav class="suite-nav" aria-label="Loom Demo Suite">
